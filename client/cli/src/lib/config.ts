@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 
 export interface CliConfig {
   apiBaseUrl: string;
+  /** Frontend origin for browser login; defaults to a best-effort derivation from apiBaseUrl. */
+  webBaseUrl?: string;
   token?: string;
   refreshToken?: string;
 }

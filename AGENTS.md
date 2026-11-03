@@ -19,6 +19,11 @@
 - 开发阶段的脚本命令可以看 [DEV.md](./DEV.md)
 - 修改脚本或推荐命令后，同步更新 `README.md`(给人看)、`AGENTS.md`(给Coding Agent看) 和 `docs/*` 系列文档。
 
+## CLI 登录
+
+- `blogus-cli login`（无参）走浏览器登录：打开前端 `/cli-auth`，本地 `127.0.0.1` 随机端口回调，token 写入 `~/.blogus-cli/config.json`；示例：`blogus-cli login`。`-e/-p` 密码登录与 `-t` 存 token 为备选，行为不变。
+- 授权页地址取 config.json 的 `webBaseUrl`，未配置时按 `apiBaseUrl` 推导（开发默认 3009 → 5177）；联调需先 `make dev` 起 server/client。
+
 ## 前端工具页
 
 - 图片编辑器路由为 `/tools/image-editor`，必须保持 React lazy 独立加载，不得引入博客正文布局或后端图片接口。

@@ -3,6 +3,7 @@ import { stdin as input, stdout as output } from "node:process";
 import type { CurrentUser, InviteCode } from "@blogus/shared";
 import type { Command } from "commander";
 import { clearToken, readConfig, writeConfig } from "../lib/config.js";
+import { browserLogin } from "../lib/browser-login.js";
 import { apiRequest } from "../lib/http.js";
 
 async function promptMissingCredentials(options: { email?: string; password?: string }) {
@@ -64,7 +65,9 @@ function parsePositiveInteger(value: string) {
 export function registerAuthCommands(program: Command) {
   program
     .command("login")
-    .description("Authorize the CLI with an email/password or access token")
+    .description(
+      "Log in: with no options, opens the browser for authorization (recommended); or use -e/-p for password login, or -t to save an existing token"
+    )
     .option("-e, --email <email>", "User email")
     .option("-p, --password <password>", "User password; can also use BLOGUS_PASSWORD")
     .option("-t, --token <token>", "Existing access token")
@@ -74,6 +77,13 @@ export function registerAuthCommands(program: Command) {
       if (options.token) {
         await writeConfig({ ...config, token: options.token });
         console.log("Token saved");
+        return;
+      }
+
+      const useBrowserLogin =
+        !options.email && !options.password && !process.env.BLOGUS_PASSWORD;
+      if (useBrowserLogin) {
+        await browserLogin();
         return;
       }
 

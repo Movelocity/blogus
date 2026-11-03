@@ -82,13 +82,21 @@ scripts/      部署相关脚本
 
 | 命令 | 说明 |
 | --- | --- |
-| `blogus-cli login` | 邮箱密码登录，或通过 `--token` 保存已有 token |
+| `blogus-cli login` | 无参时走浏览器登录（推荐）；`-e/-p` 密码登录、`-t` 保存已有 token 为备选 |
 | `blogus-cli register` | 注册用户；首个用户成为管理员，后续需邀请码 |
 | `blogus-cli logout` | 吊销会话并清理本地 token |
 | `blogus-cli whoami` | 查看当前登录用户 |
 | `blogus-cli invite list/create/disable` | 管理邀请码 |
 | `blogus-cli post list/create/edit/publish` | 管理文章 |
 | `blogus-cli upload <path>` | 上传文件并打印 URL |
+
+无参 `blogus-cli login` 会打开浏览器到前端 `/cli-auth` 授权页，在 `127.0.0.1` 随机端口接收回调并把 token 写入 `~/.blogus-cli/config.json`：
+
+```bash
+blogus-cli login
+```
+
+前端地址取配置里的 `webBaseUrl`，未配置时按 `apiBaseUrl` 推导（开发默认 3009 → 5177）；备选方式：`blogus-cli login -e you@example.com -p ...` 或 `blogus-cli login -t <token>`。
 
 ### API
 

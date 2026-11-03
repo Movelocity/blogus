@@ -24,6 +24,7 @@ make services-logs   # 查看容器日志
 ```bash
 make install-cli
 
+blogus-cli login                          # 无参：浏览器登录（打开前端 /cli-auth，回调监听 127.0.0.1 随机端口，120s 超时）
 blogus-cli post list
 blogus-cli post create -t "Hello Blogus" -f ./draft.md -e "短摘要" --tags "blogus,release" --folder "项目札记"
 blogus-cli post edit <post-id> --cover /uploads/2026/06/cover.png --tags "blogus,release" --folder "项目札记"
@@ -40,6 +41,8 @@ blogus-cli register -e writer@example.com -p blogus-dev-password -i team-code
 ```
 
 修改 CLI 源码后重新执行 `make install-cli` 即可更新。
+
+浏览器登录联调：先 `make dev` 起 server/client，再跑 `blogus-cli login`（无参）。本地回调服务只监听 `127.0.0.1` 的随机端口（`redirect=http://127.0.0.1:<port>/callback`）；授权页的前端地址取 `~/.blogus-cli/config.json` 的 `webBaseUrl`，未配置时由 `apiBaseUrl` 推导（开发默认 API `3009` → Vite `5177`），端口对不上时在 config.json 里显式加 `"webBaseUrl": "http://127.0.0.1:5177"`。备选方式：`blogus-cli login -e/-p`、`blogus-cli login -t <token>`。
 
 ## 局域网访问
 
