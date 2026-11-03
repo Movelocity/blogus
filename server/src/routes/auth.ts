@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply } from "fastify";
 import { z } from "zod";
 import { hashToken, verifyPassword } from "../auth/password.js";
@@ -71,6 +71,47 @@ interface CliAuthorizationCodeRecord {
   userId: string;
   expiresAt: number;
   used: boolean;
+}
+
+const deviceSessionTtlMs = 600_000;
+const devicePollIntervalSec = 5;
+// 不含易混字符（0/O、1/I/L）的 user_code 字母表
+const userCodeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+interface DeviceSessionRecord {
+  user_code: string;
+  challenge?: string;
+  state: string;
+  createdAt: number;
+  expiresAt: number;
+  status: "pending" | "approved";
+  userId: string | null;
+  lastPolledAt: number;
+}
+
+const deviceCreateSchema = z.object({
+  challenge: z.string().length(43).regex(base64UrlPattern, "challenge must be base64url").optional()
+});
+
+const devicePollSchema = z.object({
+  device_code: z.string().min(1).max(128).regex(base64UrlPattern, "device_code must be base64url"),
+  code_verifier: z.string().min(43).max(128).regex(pkceVerifierPattern, "code_verifier must meet RFC 7636 charset").optional()
+});
+
+const deviceApproveSchema = z.object({
+  user_code: z.string().min(1).max(32)
+});
+
+function generateUserCode(): string {
+  let code = "";
+  for (let i = 0; i < 8; i += 1) {
+    code += userCodeAlphabet[randomInt(userCodeAlphabet.length)];
+  }
+  return `${code.slice(0, 4)}-${code.slice(4)}`;
+}
+
+function normalizeUserCode(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
 }
 
 function refreshExpiryDate() {
@@ -168,6 +209,17 @@ export function createAuthRoutes(
       for (const [key, record] of cliAuthorizationCodes) {
         if (record.used || record.expiresAt <= now) {
           cliAuthorizationCodes.delete(key);
+        }
+      }
+    }
+
+    // 设备码会话：同为进程内 memory store（单进程假设见 proposal §5）；惰性清理过期会话
+    const deviceSessions = new Map<string, DeviceSessionRecord>();
+
+    function sweepDeviceSessions(now: number) {
+      for (const [key, record] of deviceSessions) {
+        if (record.expiresAt <= now) {
+          deviceSessions.delete(key);
         }
       }
     }
@@ -328,6 +380,112 @@ export function createAuthRoutes(
     }
 
     return createAuthenticatedSession(app, repository, user);
+  });
+
+  app.post<{
+    Body: unknown;
+  }>("/cli/device", async (request, reply) => {
+    const input = deviceCreateSchema.parse(request.body ?? {});
+    const now = Date.now();
+    sweepDeviceSessions(now);
+
+    const deviceCode = randomBytes(32).toString("base64url");
+    const userCode = generateUserCode();
+
+    deviceSessions.set(deviceCode, {
+      user_code: userCode,
+      challenge: input.challenge,
+      state: randomBytes(16).toString("base64url"),
+      createdAt: now,
+      expiresAt: now + deviceSessionTtlMs,
+      status: "pending",
+      userId: null,
+      lastPolledAt: now
+    });
+
+    const envOrigin = process.env.BLOGUS_WEB_BASE_URL?.replace(/\/+$/, "");
+    const origin = envOrigin
+      || request.headers.origin
+      || `${request.protocol}://${request.headers.host}`;
+    const verificationUrl = `${origin}/cli-auth?user_code=${encodeURIComponent(userCode)}`;
+
+    return {
+      device_code: deviceCode,
+      user_code: userCode,
+      verification_url: verificationUrl,
+      expires_in: deviceSessionTtlMs / 1000,
+      interval: devicePollIntervalSec
+    };
+  });
+
+  app.post<{
+    Body: unknown;
+  }>("/cli/device/poll", async (request, reply) => {
+    const input = devicePollSchema.parse(request.body);
+    const now = Date.now();
+
+    // 不先 sweep：过期会话要在本路由返回 expired_token，而非被清掉后误报 invalid_grant
+    const record = deviceSessions.get(input.device_code);
+    if (!record) {
+      return sendApiError(reply, 400, "invalid_grant", "Invalid device code");
+    }
+    if (record.expiresAt <= now) {
+      deviceSessions.delete(input.device_code);
+      return sendApiError(reply, 400, "expired_token", "Device code expired");
+    }
+
+    if (record.status === "pending") {
+      if (now - record.lastPolledAt < devicePollIntervalSec * 1000) {
+        record.lastPolledAt = now;
+        return sendApiError(reply, 400, "slow_down", "Polling too fast");
+      }
+      record.lastPolledAt = now;
+      return sendApiError(reply, 400, "authorization_pending", "Authorization pending");
+    }
+
+    // approved：有 challenge 则必须过 PKCE；失败保留会话供重试
+    if (record.challenge) {
+      const digest = input.code_verifier
+        ? createHash("sha256").update(input.code_verifier).digest("base64url")
+        : "";
+      if (digest !== record.challenge) {
+        return sendApiError(reply, 400, "invalid_pkce", "PKCE verification failed");
+      }
+    }
+
+    // 单次语义：PKCE 通过（或无 challenge）后删除会话再签发
+    deviceSessions.delete(input.device_code);
+    const userId = record.userId;
+    const user = userId ? await repository.findUserById(userId) : null;
+    if (!user) {
+      return sendApiError(reply, 400, "invalid_grant", "Invalid device code");
+    }
+
+    return createAuthenticatedSession(app, repository, user);
+  });
+
+  app.post<{
+    Body: unknown;
+  }>("/cli/device/approve", { preHandler: app.authenticate }, async (request, reply) => {
+    const input = deviceApproveSchema.parse(request.body);
+    const now = Date.now();
+    sweepDeviceSessions(now);
+
+    // 不存在/过期/非 pending 统一 404，不区分细节（防枚举）
+    const target = normalizeUserCode(input.user_code);
+    for (const record of deviceSessions.values()) {
+      if (normalizeUserCode(record.user_code) !== target) {
+        continue;
+      }
+      if (record.status !== "pending") {
+        return sendApiError(reply, 404, "invalid_user_code", "Invalid user code");
+      }
+      record.status = "approved";
+      record.userId = request.currentUser!.id;
+      return { ok: true };
+    }
+
+    return sendApiError(reply, 404, "invalid_user_code", "Invalid user code");
   });
 
   app.get("/invites", async (request, reply) => {

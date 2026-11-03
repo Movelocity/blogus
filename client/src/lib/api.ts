@@ -214,6 +214,13 @@ export function cliAuthorize(state: string, challenge: string) {
   });
 }
 
+export function deviceApprove(userCode: string) {
+  return request<{ ok?: boolean }>("/auth/cli/device/approve", {
+    method: "POST",
+    body: JSON.stringify({ user_code: userCode })
+  });
+}
+
 export function getSystemStatus() {
   return fetchApi("/auth/status").then((r) => r.json() as Promise<{ initialized: boolean }>);
 }

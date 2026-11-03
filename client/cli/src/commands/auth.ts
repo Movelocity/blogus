@@ -4,6 +4,7 @@ import type { CurrentUser, InviteCode } from "@blogus/shared";
 import type { Command } from "commander";
 import { clearToken, readConfig, writeConfig } from "../lib/config.js";
 import { browserLogin } from "../lib/browser-login.js";
+import { deviceLogin } from "../lib/device-login.js";
 import { apiRequest } from "../lib/http.js";
 
 async function promptMissingCredentials(options: { email?: string; password?: string }) {
@@ -62,16 +63,28 @@ function parsePositiveInteger(value: string) {
   return parsed;
 }
 
+async function passwordLogin(options: { email?: string; password?: string }) {
+  const config = await readConfig();
+  const credentials = await promptMissingCredentials(options);
+  const result = await apiRequest<{ user: CurrentUser; accessToken: string; refreshToken: string }>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify(credentials)
+  });
+  await writeConfig({ ...config, token: result.accessToken, refreshToken: result.refreshToken });
+  console.log(`Logged in as ${result.user.email} (${result.user.role})`);
+}
+
 export function registerAuthCommands(program: Command) {
   program
     .command("login")
     .description(
-      "Log in: with no options, opens the browser for authorization (recommended); or use -e/-p for password login, or -t to save an existing token"
+      "Log in: with no options, uses the device-code flow (open the printed URL on any device); pass --local for the local browser callback; or use -e/-p for password login, or -t to save an existing token"
     )
     .option("-e, --email <email>", "User email")
     .option("-p, --password <password>", "User password; can also use BLOGUS_PASSWORD")
     .option("-t, --token <token>", "Existing access token")
-    .action(async (options: { email?: string; password?: string; token?: string }) => {
+    .option("--local", "Use the local browser callback flow instead of the default device-code flow")
+    .action(async (options: { email?: string; password?: string; token?: string; local?: boolean }) => {
       const config = await readConfig();
 
       if (options.token) {
@@ -80,20 +93,24 @@ export function registerAuthCommands(program: Command) {
         return;
       }
 
-      const useBrowserLogin =
-        !options.email && !options.password && !process.env.BLOGUS_PASSWORD;
-      if (useBrowserLogin) {
+      // 分支顺序：-t > -e/-p（显式）> --local > 仅 BLOGUS_PASSWORD > 默认设备码。
+      // 既有调用（不带 --local）的 -e/-p/-t 行为完全不变。
+      if (options.email || options.password) {
+        await passwordLogin(options);
+        return;
+      }
+
+      if (options.local) {
         await browserLogin();
         return;
       }
 
-      const credentials = await promptMissingCredentials(options);
-      const result = await apiRequest<{ user: CurrentUser; accessToken: string; refreshToken: string }>("/api/auth/login", {
-        method: "POST",
-        body: JSON.stringify(credentials)
-      });
-      await writeConfig({ ...config, token: result.accessToken, refreshToken: result.refreshToken });
-      console.log(`Logged in as ${result.user.email} (${result.user.role})`);
+      if (process.env.BLOGUS_PASSWORD) {
+        await passwordLogin(options);
+        return;
+      }
+
+      await deviceLogin();
     });
 
   program
