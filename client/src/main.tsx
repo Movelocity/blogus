@@ -43,6 +43,9 @@ const RichEditorPage = lazy(() =>
 const WikiDocPostPage = lazy(() =>
   import("./pages/WikiDocPostPage").then((m) => ({ default: m.WikiDocPostPage })),
 );
+const CliAuthPage = lazy(() =>
+  import("./pages/CliAuthPage").then((m) => ({ default: m.CliAuthPage })),
+);
 
 function LegacyLayoutTestRedirect() {
   const { slug } = useParams();
@@ -105,6 +108,7 @@ function App() {
           <Route element={<ImageEditorPage />} path="/tools/image-editor" />
           <Route element={<TextCardsPage />} path="/tools/text-cards" />
           <Route element={<RichEditorPage />} path="/tools/rich-editor" />
+          <Route element={<CliAuthPage />} path="/cli-auth" />
         </Routes>
       </Suspense>
     </BrowserRouter>

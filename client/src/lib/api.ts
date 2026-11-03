@@ -207,6 +207,13 @@ export function whoami() {
   return request<{ user: CurrentUser }>("/auth/whoami");
 }
 
+export function cliAuthorize(state: string, challenge: string) {
+  return request<{ code: string }>("/auth/cli/authorize", {
+    method: "POST",
+    body: JSON.stringify({ state, challenge })
+  });
+}
+
 export function getSystemStatus() {
   return fetchApi("/auth/status").then((r) => r.json() as Promise<{ initialized: boolean }>);
 }
