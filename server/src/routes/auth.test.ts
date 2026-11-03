@@ -1,10 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import test from "node:test";
 import cookie from "@fastify/cookie";
 import jwt from "@fastify/jwt";
 import type { CurrentUser, InviteCode } from "@blogus/shared";
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import { hashPassword } from "../auth/password.js";
 import { config } from "../config.js";
 import { apiErrorHandler, sendApiError } from "../http/errors.js";
@@ -196,6 +196,44 @@ function authHeader(token: string) {
   return { authorization: `Bearer ${token}` };
 }
 
+function createPkceMaterials() {
+  const state = randomBytes(32).toString("base64url");
+  const codeVerifier = randomBytes(64).toString("base64url");
+  const challenge = createHash("sha256").update(codeVerifier).digest("base64url");
+  return { state, codeVerifier, challenge };
+}
+
+async function registerCliUser(app: FastifyInstance, email = "admin@example.com") {
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/auth/register",
+    payload: { email, password: "password-1" }
+  });
+  assert.equal(response.statusCode, 201);
+  return response.json<{ user: CurrentUser; accessToken: string; refreshToken: string }>();
+}
+
+async function authorizeCli(
+  app: FastifyInstance,
+  accessToken: string,
+  pkce: { state: string; challenge: string }
+) {
+  return app.inject({
+    method: "POST",
+    url: "/api/auth/cli/authorize",
+    headers: authHeader(accessToken),
+    payload: { state: pkce.state, challenge: pkce.challenge }
+  });
+}
+
+async function exchangeCliCode(app: FastifyInstance, code: string, codeVerifier: string) {
+  return app.inject({
+    method: "POST",
+    url: "/api/auth/cli/token",
+    payload: { code, code_verifier: codeVerifier }
+  });
+}
+
 test("first registered user becomes admin and can create reusable invites", async (t) => {
   const { app } = await buildTestApp();
   t.after(async () => app.close());
@@ -282,4 +320,156 @@ test("non-admin users cannot manage invite codes", async (t) => {
     payload: { code: "another-code" }
   });
   assert.equal(denied.statusCode, 403);
+});
+
+test("cli authorize requires an authenticated session", async (t) => {
+  const { app } = await buildTestApp();
+  t.after(async () => app.close());
+  const pkce = createPkceMaterials();
+
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/auth/cli/authorize",
+    payload: { state: pkce.state, challenge: pkce.challenge }
+  });
+  assert.equal(response.statusCode, 401);
+  assert.equal(response.json<{ error: { code: string } }>().error.code, "unauthorized");
+});
+
+test("cli authorize rejects malformed state or challenge", async (t) => {
+  const { app } = await buildTestApp();
+  t.after(async () => app.close());
+  const user = await registerCliUser(app);
+  const pkce = createPkceMaterials();
+
+  const badState = await authorizeCli(app, user.accessToken, {
+    state: "not a base64url state value!",
+    challenge: pkce.challenge
+  });
+  assert.equal(badState.statusCode, 400);
+  assert.equal(badState.json<{ error: { code: string } }>().error.code, "validation_failed");
+
+  const badChallenge = await authorizeCli(app, user.accessToken, {
+    state: pkce.state,
+    challenge: "not-base64url-and-wrong-length"
+  });
+  assert.equal(badChallenge.statusCode, 400);
+  assert.equal(badChallenge.json<{ error: { code: string } }>().error.code, "validation_failed");
+});
+
+test("cli authorize issues a code that exchanges for tokens shaped like login", async (t) => {
+  const { app } = await buildTestApp();
+  t.after(async () => app.close());
+  const user = await registerCliUser(app);
+  const pkce = createPkceMaterials();
+
+  const authorize = await authorizeCli(app, user.accessToken, pkce);
+  assert.equal(authorize.statusCode, 200);
+  const { code } = authorize.json<{ code: string }>();
+  assert.match(code, /^[A-Za-z0-9_-]{43}$/);
+
+  const token = await exchangeCliCode(app, code, pkce.codeVerifier);
+  assert.equal(token.statusCode, 200);
+  const exchanged = token.json<{ user: CurrentUser; accessToken: string; refreshToken: string }>();
+  assert.equal(exchanged.user.email, user.user.email);
+  assert.ok(exchanged.accessToken);
+  assert.ok(exchanged.refreshToken);
+  // 不设置 cookie，只在 body 返回
+  assert.equal(token.cookies.length, 0);
+
+  const login = await app.inject({
+    method: "POST",
+    url: "/api/auth/login",
+    payload: { email: "admin@example.com", password: "password-1" }
+  });
+  assert.equal(login.statusCode, 200);
+  assert.deepEqual(Object.keys(exchanged).sort(), Object.keys(login.json<Record<string, unknown>>()).sort());
+
+  // 复用 createAuthenticatedSession：签发的 access token 与现有鉴权链路互通
+  const whoami = await app.inject({
+    method: "GET",
+    url: "/api/auth/whoami",
+    headers: authHeader(exchanged.accessToken)
+  });
+  assert.equal(whoami.statusCode, 200);
+  assert.equal(whoami.json<{ user: CurrentUser }>().user.email, user.user.email);
+});
+
+test("cli token rejects an expired code", async (t) => {
+  const { app } = await buildTestApp();
+  const user = await registerCliUser(app);
+  const pkce = createPkceMaterials();
+
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  t.after(async () => {
+    t.mock.timers.reset();
+    await app.close();
+  });
+
+  const authorize = await authorizeCli(app, user.accessToken, pkce);
+  assert.equal(authorize.statusCode, 200);
+  const { code } = authorize.json<{ code: string }>();
+
+  t.mock.timers.tick(61_000);
+
+  const token = await exchangeCliCode(app, code, pkce.codeVerifier);
+  assert.equal(token.statusCode, 400);
+  assert.equal(token.json<{ error: { code: string } }>().error.code, "invalid_code");
+});
+
+test("cli token rejects reusing a code", async (t) => {
+  const { app } = await buildTestApp();
+  t.after(async () => app.close());
+  const user = await registerCliUser(app);
+  const pkce = createPkceMaterials();
+
+  const authorize = await authorizeCli(app, user.accessToken, pkce);
+  assert.equal(authorize.statusCode, 200);
+  const { code } = authorize.json<{ code: string }>();
+
+  const first = await exchangeCliCode(app, code, pkce.codeVerifier);
+  assert.equal(first.statusCode, 200);
+
+  const replay = await exchangeCliCode(app, code, pkce.codeVerifier);
+  assert.equal(replay.statusCode, 400);
+  assert.equal(replay.json<{ error: { code: string } }>().error.code, "invalid_code");
+});
+
+test("cli token rejects a wrong code verifier without burning the code", async (t) => {
+  const { app } = await buildTestApp();
+  t.after(async () => app.close());
+  const user = await registerCliUser(app);
+  const pkce = createPkceMaterials();
+
+  const authorize = await authorizeCli(app, user.accessToken, pkce);
+  assert.equal(authorize.statusCode, 200);
+  const { code } = authorize.json<{ code: string }>();
+
+  const wrongVerifier = await exchangeCliCode(app, code, randomBytes(64).toString("base64url"));
+  assert.equal(wrongVerifier.statusCode, 400);
+  assert.equal(wrongVerifier.json<{ error: { code: string } }>().error.code, "invalid_pkce");
+
+  // PKCE 校验先于占用：错误 verifier 不销毁 code，合法 verifier 仍可兑换
+  const correct = await exchangeCliCode(app, code, pkce.codeVerifier);
+  assert.equal(correct.statusCode, 200);
+});
+
+test("cli token reports unknown and reused codes as the same invalid_code", async (t) => {
+  const { app } = await buildTestApp();
+  t.after(async () => app.close());
+  const user = await registerCliUser(app);
+  const pkce = createPkceMaterials();
+
+  const unknown = await exchangeCliCode(app, randomBytes(32).toString("base64url"), pkce.codeVerifier);
+  assert.equal(unknown.statusCode, 400);
+  const unknownBody = unknown.json<{ error: { code: string } }>();
+  assert.equal(unknownBody.error.code, "invalid_code");
+
+  const authorize = await authorizeCli(app, user.accessToken, pkce);
+  assert.equal(authorize.statusCode, 200);
+  const { code } = authorize.json<{ code: string }>();
+  await exchangeCliCode(app, code, pkce.codeVerifier);
+  const reused = await exchangeCliCode(app, code, pkce.codeVerifier);
+  assert.equal(reused.statusCode, 400);
+  assert.deepEqual(reused.json<{ error: { code: string } }>().error, unknownBody.error);
 });

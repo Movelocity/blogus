@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply } from "fastify";
 import { z } from "zod";
 import { hashToken, verifyPassword } from "../auth/password.js";
@@ -49,6 +49,29 @@ const createInviteSchema = z.object({
 const inviteParamsSchema = z.object({
   id: z.string().uuid()
 });
+
+const base64UrlPattern = /^[A-Za-z0-9_-]+$/;
+const pkceVerifierPattern = /^[A-Za-z0-9\-._~]+$/;
+
+const cliAuthorizeSchema = z.object({
+  state: z.string().min(16).max(128).regex(base64UrlPattern, "state must be base64url"),
+  challenge: z.string().length(43).regex(base64UrlPattern, "challenge must be base64url")
+});
+
+const cliTokenSchema = z.object({
+  code: z.string().min(1).max(128).regex(base64UrlPattern, "code must be base64url"),
+  code_verifier: z.string().min(43).max(128).regex(pkceVerifierPattern, "code_verifier must meet RFC 7636 charset")
+});
+
+const cliCodeTtlMs = 60_000;
+
+interface CliAuthorizationCodeRecord {
+  state: string;
+  challenge: string;
+  userId: string;
+  expiresAt: number;
+  used: boolean;
+}
 
 function refreshExpiryDate() {
   const seconds = parseDurationSeconds(config.jwt.refreshExpiry);
@@ -138,6 +161,16 @@ export function createAuthRoutes(
 ): FastifyPluginAsync {
   return async (app) => {
     const repository = createRepository(app);
+    // 进程内 memory store（单进程部署假设见 proposal §5）；每次访问时惰性清理已用/过期 code
+    const cliAuthorizationCodes = new Map<string, CliAuthorizationCodeRecord>();
+
+    function sweepCliCodes(now: number) {
+      for (const [key, record] of cliAuthorizationCodes) {
+        if (record.used || record.expiresAt <= now) {
+          cliAuthorizationCodes.delete(key);
+        }
+      }
+    }
 
   app.get("/status", async () => {
     const userCount = await repository.countUsers();
@@ -248,6 +281,53 @@ export function createAuthRoutes(
     reply.clearCookie(refreshTokenCookieName, { path: "/api/auth" });
     reply.clearCookie("blogus_token", { path: "/" });
     return { ok: true };
+  });
+
+  app.post<{
+    Body: unknown;
+  }>("/cli/authorize", { preHandler: app.authenticate }, async (request, reply) => {
+    const input = cliAuthorizeSchema.parse(request.body);
+    const now = Date.now();
+    sweepCliCodes(now);
+
+    const code = randomBytes(32).toString("base64url");
+    cliAuthorizationCodes.set(code, {
+      state: input.state,
+      challenge: input.challenge,
+      userId: request.currentUser!.id,
+      expiresAt: now + cliCodeTtlMs,
+      used: false
+    });
+
+    return { code };
+  });
+
+  app.post<{
+    Body: unknown;
+  }>("/cli/token", async (request, reply) => {
+    const input = cliTokenSchema.parse(request.body);
+    const now = Date.now();
+    // sweep 会移除已用/过期 code，因此不存在/过期/已用统一表现为 invalid_code，不区分细节
+    sweepCliCodes(now);
+
+    const record = cliAuthorizationCodes.get(input.code);
+    if (!record) {
+      return sendApiError(reply, 400, "invalid_code", "Invalid authorization code");
+    }
+
+    const digest = createHash("sha256").update(input.code_verifier).digest("base64url");
+    if (digest !== record.challenge) {
+      return sendApiError(reply, 400, "invalid_pkce", "PKCE verification failed");
+    }
+
+    // 先占用再兑换：通过 PKCE 后无论后续成败，code 即作废（单次语义）
+    record.used = true;
+    const user = await repository.findUserById(record.userId);
+    if (!user) {
+      return sendApiError(reply, 400, "invalid_code", "Invalid authorization code");
+    }
+
+    return createAuthenticatedSession(app, repository, user);
   });
 
   app.get("/invites", async (request, reply) => {
