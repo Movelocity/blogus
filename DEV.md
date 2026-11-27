@@ -12,10 +12,25 @@ make build           # 构建所有包
 make start           # 启动生产服务（需先 build）
 make typecheck       # 类型检查
 make install-cli     # 构建并全局安装 blogus-cli（改动 CLI 源码后重新执行）
+make reset-password  # 交互式重置账号密码（列账号 → 选账号 → 输入新密码）
 make services-up     # 启动 PostgreSQL、MinIO
 make services-down   # 停止容器
 make services-logs   # 查看容器日志
 ```
+
+## 账号密码重置
+
+没有找回密码页面，也不提供远程重置接口；管理员在**服务器本机**（能连到 `DATABASE_URL` 的环境）执行：
+
+```bash
+make reset-password
+```
+
+流程：列出数据库里的全部账号（序号、邮箱、角色）→ 输入账号序号或完整邮箱 → 输入新密码两次（显示为 *，不显示明文，按回车确认）→ 写库并注销该账号所有登录会话。无需重启服务。
+
+- 指定账号可加 `RESET_EMAIL`，密码仍需交互输入：`RESET_EMAIL=admin@example.com make reset-password`
+- 只改库，不发邮件；密码长度 8-256，与服务端注册规则一致
+- 数据库地址取自 `.env` 的 `DATABASE_URL`（脚本用 `tsx --env-file` 加载），连接远程库时同样适用
 
 ## CLI 开发工作流
 

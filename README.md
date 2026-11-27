@@ -31,6 +31,8 @@ make start        # 启动生产服务
 
 更多部署选项（PM2、systemd、反向代理）见 [docs/deployment.md](docs/deployment.md)。
 
+忘记密码时在服务器仓库执行 `make reset-password`：交互式选择账号、设置新密码，并自动注销该账号已有登录会话。
+
 ## 自动发版（CI/CD）
 
 Push `main` 不触发部署。打 tag 后自动部署到生产：

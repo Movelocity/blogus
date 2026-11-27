@@ -125,6 +125,21 @@ make build
 pm2 restart blogus    # 或 systemctl restart blogus
 ```
 
+## 账号密码重置
+
+服务不提供找回密码页面或远程重置接口。管理员在服务器仓库目录执行交互脚本：
+
+```bash
+cd ~/projects/blogus
+make reset-password
+```
+
+脚本会列出数据库中的账号，按序号或邮箱选择目标账号，输入新密码两次（显示 * 不显示明文）；成功后写库并注销该账号的所有登录会话。无需重启服务。
+
+- 免交互选择账号：`RESET_EMAIL=admin@example.com make reset-password`（密码仍需手动输入）
+- 数据库地址取自 `.env` 的 `DATABASE_URL`
+- 密码长度限制 8-256，与服务端注册规则一致
+
 ## 健康检查
 
 ```bash
