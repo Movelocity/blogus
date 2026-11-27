@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>伟康技术小站 · Aurora</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #f7f6fb;
+    --ink: #17152b;
+    --muted: #6c6a80;
+    --glass: rgba(255,255,255,.55);
+    --glass-2: rgba(255,255,255,.75);
+    --stroke: rgba(255,255,255,.9);
+    --shadow: 0 20px 60px -20px rgba(60,40,140,.25);
+    --a1: #a78bfa; --a2: #f9a8d4; --a3: #7dd3fc; --a4: #fcd34d;
+    --pri: #5b3df5;
+    --font: "Plus Jakarta Sans", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  }
+  [data-theme="dark"] {
+    --bg: #0d0b1a;
+    --ink: #f1effa;
+    --muted: #a3a0bb;
+    --glass: rgba(30,26,56,.5);
+    --glass-2: rgba(40,34,74,.7);
+    --stroke: rgba(255,255,255,.08);
+    --shadow: 0 20px 60px -20px rgba(0,0,0,.6);
+    --pri: #a78bfa;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font); -webkit-font-smoothing: antialiased; overflow-x: hidden; transition: background .5s, color .5s; }
+  a { color: inherit; text-decoration: none; }
+
+  /* aurora blobs */
+  .aurora { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+  .blob { position: absolute; border-radius: 50%; filter: blur(90px); opacity: .55; animation: float 22s ease-in-out infinite; }
+  [data-theme="dark"] .blob { opacity: .35; }
+  .b1 { width: 560px; height: 560px; background: var(--a1); top: -160px; left: -120px; }
+  .b2 { width: 480px; height: 480px; background: var(--a2); top: 80px; right: -140px; animation-delay: -6s; }
+  .b3 { width: 520px; height: 520px; background: var(--a3); top: 60%; left: 30%; animation-delay: -12s; }
+  .b4 { width: 300px; height: 300px; background: var(--a4); top: 40%; left: -80px; animation-delay: -3s; opacity: .35; }
+  @keyframes float { 0%,100% { transform: translate(0,0) scale(1); } 33% { transform: translate(60px,40px) scale(1.08); } 66% { transform: translate(-40px,70px) scale(.94); } }
+  .noise { position: fixed; inset: 0; z-index: 1; pointer-events: none; opacity: .06; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+
+  .wrap { position: relative; z-index: 2; max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+  .glass { background: var(--glass); backdrop-filter: blur(22px) saturate(1.4); -webkit-backdrop-filter: blur(22px) saturate(1.4); border: 1px solid var(--stroke); box-shadow: var(--shadow); }
+
+  /* floating pill nav */
+  nav { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 6px; padding: 7px; border-radius: 99px; }
+  nav .logo { display: flex; align-items: center; gap: 9px; padding: 0 14px 0 8px; font-weight: 800; font-size: 15px; }
+  nav .logo i { width: 26px; height: 26px; border-radius: 50%; background: conic-gradient(from 90deg, var(--a1), var(--a2), var(--a3), var(--a1)); animation: spin 8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  nav a.l { padding: 9px 16px; border-radius: 99px; font-size: 14px; font-weight: 600; color: var(--muted); transition: .2s; }
+  nav a.l:hover, nav a.l.on { background: var(--glass-2); color: var(--ink); }
+  .theme { width: 38px; height: 38px; border-radius: 50%; border: 0; background: var(--ink); color: var(--bg); cursor: pointer; font-size: 16px; margin-left: 4px; transition: transform .4s; }
+  .theme:hover { transform: rotate(40deg); }
+
+  /* hero */
+  .hero { min-height: 100vh; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 130px 0 60px; }
+  .badge { display: inline-flex; align-items: center; gap: 8px; padding: 7px 8px 7px 16px; border-radius: 99px; font-size: 13px; font-weight: 600; }
+  .badge b { background: var(--pri); color: #fff; padding: 4px 10px; border-radius: 99px; font-size: 12px; }
+  .hero h1 { font-size: clamp(52px, 8.5vw, 120px); line-height: 1; letter-spacing: -.045em; margin: 30px 0 0; font-weight: 800; }
+  .hero h1 .g { background: linear-gradient(90deg, #7c3aed, #ec4899, #0ea5e9, #7c3aed); background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shift 8s linear infinite; }
+  [data-theme="dark"] .hero h1 .g { background-image: linear-gradient(90deg, #c4b5fd, #f9a8d4, #7dd3fc, #c4b5fd); }
+  @keyframes shift { to { background-position: 300% 0; } }
+  .hero p { max-width: 600px; color: var(--muted); font-size: 18px; line-height: 1.85; margin: 28px auto 40px; }
+  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .btn { padding: 15px 26px; border-radius: 99px; font-weight: 700; font-size: 15px; transition: .25s; display: inline-flex; align-items: center; gap: 8px; }
+  .btn.pri { background: var(--ink); color: var(--bg); }
+  .btn.pri:hover { transform: translateY(-2px) scale(1.02); box-shadow: 0 14px 40px -10px rgba(91,61,245,.6); }
+  .btn.sec:hover { background: var(--glass-2); }
+
+  /* floating chips around hero */
+  .orbit { position: relative; width: 100%; max-width: 960px; height: 140px; margin-top: 60px; }
+  .chip { position: absolute; padding: 12px 18px; border-radius: 18px; font-size: 14px; font-weight: 600; display: flex; gap: 10px; align-items: center; animation: bob 6s ease-in-out infinite; }
+  .chip span { width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; font-size: 15px; }
+  @keyframes bob { 50% { transform: translateY(-12px); } }
+
+  /* bento */
+  section { padding: 100px 0 0; }
+  .sh { text-align: center; margin-bottom: 50px; }
+  .sh small { font-size: 13px; font-weight: 700; color: var(--pri); letter-spacing: .12em; text-transform: uppercase; }
+  .sh h2 { font-size: clamp(36px, 5vw, 60px); letter-spacing: -.035em; margin: 12px 0 14px; line-height: 1.05; }
+  .sh p { color: var(--muted); max-width: 540px; margin: 0 auto; line-height: 1.8; }
+
+  .bento { display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 210px; gap: 16px; }
+  .tile { border-radius: 28px; padding: 28px; position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; transition: transform .4s cubic-bezier(.2,.8,.2,1); transform-style: preserve-3d; }
+  .tile:hover { transform: translateY(-4px); }
+  .tile .em { position: absolute; top: 24px; left: 28px; font-size: 13px; font-weight: 700; padding: 6px 12px; border-radius: 99px; background: var(--glass-2); }
+  .tile h3 { margin: 0 0 8px; font-size: 26px; letter-spacing: -.02em; }
+  .tile p { margin: 0; color: var(--muted); font-size: 14.5px; line-height: 1.7; max-width: 400px; }
+  .t1 { grid-column: span 2; grid-row: span 2; }
+  .t1 .deco { position: absolute; right: -40px; top: -40px; width: 320px; height: 320px; }
+  .t2 { grid-column: span 2; }
+  .t5 { grid-column: span 2; }
+  .grad-a { background: linear-gradient(135deg, rgba(167,139,250,.55), rgba(249,168,212,.35)); }
+  .grad-b { background: linear-gradient(135deg, rgba(125,211,252,.5), rgba(167,139,250,.25)); }
+  .grad-c { background: linear-gradient(135deg, rgba(252,211,77,.45), rgba(249,168,212,.3)); }
+
+  /* posts carousel */
+  .rail { display: flex; gap: 18px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 10px 4px 30px; scrollbar-width: none; }
+  .rail::-webkit-scrollbar { display: none; }
+  .pc { flex: 0 0 340px; scroll-snap-align: start; border-radius: 26px; padding: 12px; transition: .3s; }
+  .pc:hover { transform: translateY(-6px); }
+  .pc .cov { height: 190px; border-radius: 18px; position: relative; overflow: hidden; display: grid; place-items: center; font-size: 56px; }
+  .pc .inner { padding: 18px 10px 10px; }
+  .pc .meta { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+  .pc .meta b { color: var(--pri); }
+  .pc h3 { font-size: 20px; margin: 10px 0 8px; letter-spacing: -.01em; line-height: 1.35; }
+  .pc p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.7; }
+  .rail-ctl { display: flex; justify-content: center; gap: 10px; }
+  .rail-ctl button { width: 46px; height: 46px; border-radius: 50%; cursor: pointer; font-size: 18px; color: var(--ink); }
+
+  /* tools */
+  .tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .tool { border-radius: 26px; padding: 28px; transition: .3s; }
+  .tool:hover { background: var(--glass-2); transform: translateY(-4px); }
+  .tool .ic { width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; font-size: 24px; margin-bottom: 40px; }
+  .tool h3 { margin: 0 0 6px; font-size: 20px; }
+  .tool p { margin: 0; color: var(--muted); font-size: 14.5px; line-height: 1.7; }
+  .tool .go { margin-top: 18px; font-weight: 700; font-size: 14px; color: var(--pri); }
+
+  /* newsletter */
+  .news { margin-top: 100px; border-radius: 36px; padding: 70px 40px; text-align: center; position: relative; overflow: hidden; }
+  .news h2 { font-size: clamp(32px, 4.5vw, 54px); letter-spacing: -.035em; margin: 0 0 14px; }
+  .news p { color: var(--muted); margin: 0 auto 30px; max-width: 460px; line-height: 1.8; }
+  .news form { display: flex; max-width: 460px; margin: 0 auto; padding: 6px; border-radius: 99px; background: var(--glass-2); border: 1px solid var(--stroke); }
+  .news input { flex: 1; border: 0; background: transparent; padding: 0 18px; font: 15px var(--font); color: var(--ink); outline: none; }
+
+  footer { padding: 60px 0 40px; }
+  footer .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 20px; color: var(--muted); font-size: 14px; }
+
+  .up { opacity: 0; transform: translateY(30px) scale(.98); transition: .9s cubic-bezier(.2,.8,.2,1); }
+  .up.in { opacity: 1; transform: none; }
+
+  @media (max-width: 900px) {
+    nav a.l:not(.on) { display: none; }
+    .orbit { display: none; }
+    .bento { grid-template-columns: 1fr; grid-auto-rows: auto; }
+    .tile { grid-column: auto !important; grid-row: auto !important; min-height: 200px; }
+    .t1 { min-height: 320px; }
+    .tools { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="aurora"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div></div>
+<div class="noise"></div>
+
+<nav class="glass">
+  <a class="logo" href="#"><i></i>伟康</a>
+  <a class="l on" href="#">首页</a><a class="l" href="#posts">文章</a><a class="l" href="#">时间线</a><a class="l" href="#">日历</a><a class="l" href="#tools">工具</a>
+  <button class="theme" id="theme" aria-label="切换主题">☾</button>
+</nav>
+
+<main class="wrap">
+  <section class="hero">
+    <span class="badge glass up">技术生活新纪元 <b>新文章 →</b></span>
+    <h1 class="up">光与代码，<br /><span class="g">塑成日常</span></h1>
+    <p class="up">这里分享的不是功能清单，而是技术如何退居幕后——在架构取舍、工具选型与工程秩序里，寻找能住进日常的克制与质感。</p>
+    <div class="cta up">
+      <a class="btn pri" href="#posts">进入文章 →</a>
+      <a class="btn sec glass" href="#tools">逛逛工具</a>
+    </div>
+    <div class="orbit up">
+      <div class="chip glass" style="left:2%;top:10px"><span style="background:#ede9fe">🏛</span>系统与架构</div>
+      <div class="chip glass" style="left:24%;top:80px;animation-delay:-1.5s"><span style="background:#fce7f3">✦</span>工程秩序</div>
+      <div class="chip glass" style="left:44%;top:20px;animation-delay:-3s"><span style="background:#e0f2fe">⌘</span>工具哲学</div>
+      <div class="chip glass" style="right:20%;top:86px;animation-delay:-4s"><span style="background:#fef3c7">📖</span>思想源头</div>
+      <div class="chip glass" style="right:1%;top:14px;animation-delay:-2s"><span style="background:#dcfce7">↻</span>演进脉络</div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sh up"><small>Collections</small><h2>五个维度，一种语法</h2><p>不是教程堆砌，而是让工具退居幕后，只留下架构判断、工程节奏与生活质地之间的默契。</p></div>
+    <div class="bento">
+      <div class="tile t1 glass grad-a up" data-tilt>
+        <svg class="deco" viewBox="0 0 200 200"><g fill="none" stroke="rgba(255,255,255,.8)" stroke-width="1.2"><circle cx="100" cy="100" r="30"/><circle cx="100" cy="100" r="55"/><circle cx="100" cy="100" r="80"/></g><g fill="#fff"><circle cx="100" cy="45" r="6"/><circle cx="155" cy="100" r="5"/><circle cx="43" cy="143" r="7"/><circle cx="130" cy="100" r="4"/></g></svg>
+        <span class="em">🏛 Architecture</span>
+        <h3>系统与架构</h3><p>复杂度的边界、服务的拆分与演进——分享那些愿意慢下来的设计判断。</p>
+      </div>
+      <div class="tile t2 glass grad-b up" data-tilt><span class="em">✦ Craft</span><h3>工程秩序</h3><p>命名、模块与协作习惯构成看不见的底座；秩序本身，就是一种工程美学。</p></div>
+      <div class="tile glass up" data-tilt><span class="em">⌘ Tools</span><h3>工具哲学</h3><p>延伸意志的外骨骼。</p></div>
+      <div class="tile glass grad-c up" data-tilt><span class="em">📖 Sources</span><h3>思想源头</h3><p>借来的视角，反哺日常。</p></div>
+      <div class="tile t5 glass up" data-tilt style="grid-column: span 4"><span class="em">↻ Evolution</span><h3>演进脉络</h3><p>理念随项目迭代而变；回看的不是流水账，而是思路如何一步步成形。</p></div>
+    </div>
+  </section>
+
+  <section id="posts">
+    <div class="sh up"><small>Latest</small><h2>最近写下的</h2></div>
+    <div class="rail" id="rail">
+      <a class="pc glass up" href="#"><div class="cov grad-a">🧩</div><div class="inner"><div class="meta"><b>架构</b><span>11.18 · 12 min</span></div><h3>把服务拆到刚好为止</h3><p>微服务的边界不是画出来的，是被变更频率逼出来的。</p></div></a>
+      <a class="pc glass up" href="#"><div class="cov grad-b">🏷</div><div class="inner"><div class="meta"><b>秩序</b><span>11.02 · 6 min</span></div><h3>命名是最便宜的文档</h3><p>好名字省下的，是十次 review 里的来回解释。</p></div></a>
+      <a class="pc glass up" href="#"><div class="cov grad-c">🛰</div><div class="inner"><div class="meta"><b>工具</b><span>10.21 · 9 min</span></div><h3>自托管博客的第三年</h3><p>webhook、pm2 与一次凌晨两点的回滚。</p></div></a>
+      <a class="pc glass up" href="#"><div class="cov grad-a">📚</div><div class="inner"><div class="meta"><b>源头</b><span>10.05 · 15 min</span></div><h3>重读《设计数据密集型应用》</h3><p>第二遍读，划线的地方完全不一样了。</p></div></a>
+      <a class="pc glass up" href="#"><div class="cov grad-b">🌱</div><div class="inner"><div class="meta"><b>演进</b><span>09.14 · 8 min</span></div><h3>从一个侧项目看理念的迁移</h3><p>从 Express 到 Fastify，变的不只是框架。</p></div></a>
+    </div>
+    <div class="rail-ctl"><button class="glass" data-d="-1">←</button><button class="glass" data-d="1">→</button></div>
+  </section>
+
+  <section id="tools">
+    <div class="sh up"><small>Toolbox</small><h2>顺手做的小工具</h2></div>
+    <div class="tools">
+      <a class="tool glass up" href="#"><div class="ic" style="background:linear-gradient(135deg,#c4b5fd,#f9a8d4)">🖼</div><h3>图片编辑器</h3><p>裁剪、标注、压缩，图片只在浏览器内存中处理。</p><div class="go">打开 →</div></a>
+      <a class="tool glass up" href="#"><div class="ic" style="background:linear-gradient(135deg,#7dd3fc,#c4b5fd)">🗂</div><h3>卡片笔记</h3><p>全屏画布上的碎片想法，登录后同步保存。</p><div class="go">打开 →</div></a>
+      <a class="tool glass up" href="#"><div class="ic" style="background:linear-gradient(135deg,#fcd34d,#f9a8d4)">✍️</div><h3>富文本编辑器</h3><p>打开即写，草稿自动保存在本地。</p><div class="go">打开 →</div></a>
+    </div>
+  </section>
+
+  <div class="news glass grad-a up">
+    <h2>慢下来，一起读</h2>
+    <p>技术理念与个人实践的长期分享。新文章发布时，寄一封短信给你，不打扰。</p>
+    <form onsubmit="event.preventDefault();this.querySelector('button').textContent='已订阅 ✓'"><input type="email" placeholder="your@email.com" /><button class="btn pri" style="border:0;cursor:pointer">订阅</button></form>
+  </div>
+</main>
+
+<footer><div class="wrap"><span>© 2026 伟康技术小站 · 技术理念与生活质感</span><span>文章 · 时间线 · 日历 · RSS</span></div></footer>
+
+<script>
+  // theme
+  const root = document.documentElement, tb = document.getElementById('theme');
+  tb.onclick = () => { const d = root.dataset.theme === 'dark'; root.dataset.theme = d ? 'light' : 'dark'; tb.textContent = d ? '☾' : '☀'; };
+
+  // reveal
+  const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: .1 });
+  document.querySelectorAll('.up').forEach((el, i) => { el.style.transitionDelay = (i % 5) * 90 + 'ms'; io.observe(el); });
+
+  // tilt
+  document.querySelectorAll('[data-tilt]').forEach(t => {
+    t.addEventListener('pointermove', e => {
+      const r = t.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - .5, y = (e.clientY - r.top) / r.height - .5;
+      t.style.transform = `perspective(900px) rotateY(${x * 6}deg) rotateX(${-y * 6}deg) translateY(-4px)`;
+    });
+    t.addEventListener('pointerleave', () => t.style.transform = '');
+  });
+
+  // rail
+  const rail = document.getElementById('rail');
+  document.querySelectorAll('.rail-ctl button').forEach(b => b.onclick = () => rail.scrollBy({ left: +b.dataset.d * 360, behavior: 'smooth' }));
+</script>
+</body>
+</html>
