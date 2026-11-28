@@ -139,7 +139,7 @@ export function CliAuthPage() {
 
   if (paramError) {
     return (
-      <div className="grid min-h-screen place-items-center bg-background p-4">
+      <div className="site-canvas grid min-h-screen place-items-center p-4">
         <section className="w-full max-w-md border border-foreground/10 bg-muted/40 p-8">
           <p className="m-0 font-mono text-xs tracking-widest uppercase text-muted-foreground">
             Blogus CLI
@@ -164,7 +164,7 @@ export function CliAuthPage() {
 
   if (!authReady || !currentUser) {
     return (
-      <div className="grid min-h-screen place-items-center bg-background p-4">
+      <div className="site-canvas grid min-h-screen place-items-center p-4">
         <div
           aria-label="页面加载中"
           className="flex items-center gap-3 font-mono text-sm text-muted-foreground"
@@ -179,7 +179,7 @@ export function CliAuthPage() {
   if (userCode !== null) {
     if (deviceApproved) {
       return (
-        <div className="grid min-h-screen place-items-center bg-background p-4">
+        <div className="site-canvas grid min-h-screen place-items-center p-4">
           <section className="w-full max-w-md border border-foreground/10 bg-muted/40 p-8">
             <p className="m-0 font-mono text-xs tracking-widest uppercase text-muted-foreground">
               Blogus CLI
@@ -199,7 +199,7 @@ export function CliAuthPage() {
       );
     }
     return (
-      <div className="grid min-h-screen place-items-center bg-background p-4">
+      <div className="site-canvas grid min-h-screen place-items-center p-4">
         <section className="w-full max-w-md border border-foreground/10 bg-muted/40 p-8">
           <p className="m-0 font-mono text-xs tracking-widest uppercase text-muted-foreground">
             Blogus CLI
@@ -248,7 +248,7 @@ export function CliAuthPage() {
   }
 
   return (
-    <div className="grid min-h-screen place-items-center bg-background p-4">
+    <div className="site-canvas grid min-h-screen place-items-center p-4">
       <section className="w-full max-w-md border border-foreground/10 bg-muted/40 p-8">
         <p className="m-0 font-mono text-xs tracking-widest uppercase text-muted-foreground">
           Blogus CLI

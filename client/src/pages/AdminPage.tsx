@@ -615,7 +615,7 @@ export function AdminPage() {
   }
 
   return (
-    <div className="flex h-dvh overflow-x-hidden">
+    <div className="site-canvas flex h-dvh overflow-x-hidden">
       {/* Mobile sidebar toggle */}
       <button
         onClick={() => setSidebarOpen(true)}

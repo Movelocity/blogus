@@ -6,8 +6,8 @@
 
 :root {
   /* 浅色主题 */
-  --bg-primary: #F9FAFB;
-  --background: white;
+  --bg-primary: #f6f5f0;
+  --background: #f6f5f0;
   --foreground: black;
   --card: #fafafa;
   --card-foreground: oklch(0.18 0.01 260);
@@ -39,8 +39,8 @@
 /* 深色主题 - 系统偏好回退 */
 @media (prefers-color-scheme: dark) {
   :root:not(.light):not(.dark) {
-    --bg-primary: #111;
-    --background: rgb(31, 31, 34);
+    --bg-primary: #0b0d10;
+    --background: #0b0d10;
     --foreground: rgb(226, 226, 230);
     --card: oklch(0.18 0.008 255);
     --card-foreground: rgb(226, 226, 230);
@@ -71,8 +71,8 @@
 
 /* 显式浅色主题 - 覆盖系统深色偏好 */
 .light:root {
-  --bg-primary: #F9FAFB;
-  --background: white;
+  --bg-primary: #f6f5f0;
+  --background: #f6f5f0;
   --foreground: black;
   --card: #fafafa;
   --card-foreground: oklch(0.18 0.01 260);
@@ -101,8 +101,8 @@
 
 /* 深色主题 - 显式 .dark class（优先级高于 media query） */
 .dark:root {
-  --bg-primary: #111;
-  --background: rgb(31, 31, 34);
+  --bg-primary: #0b0d10;
+  --background: #0b0d10;
   --foreground: rgb(226, 226, 230);
   --card: oklch(0.18 0.008 255);
   --card-foreground: rgb(226, 226, 230);
@@ -162,6 +162,53 @@
   /* --radius-md: calc(var(--radius) - 2px); */
   /* --radius-lg: var(--radius); */
   /* --radius-xl: calc(var(--radius) + 4px); */
+}
+
+/* 全站页面底色：延续首页的暖白/暗黑底与顶部网格光晕。
+   放在 @layer 外，确保能覆盖 bg-background 等工具类。 */
+:root {
+  --site-grid: rgba(22, 25, 30, 0.045);
+  --site-glow: rgba(11, 122, 85, 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light):not(.dark) {
+    --site-grid: rgba(255, 255, 255, 0.035);
+    --site-glow: rgba(124, 242, 176, 0.12);
+  }
+}
+
+.light:root {
+  --site-grid: rgba(22, 25, 30, 0.045);
+  --site-glow: rgba(11, 122, 85, 0.12);
+}
+
+.dark:root {
+  --site-grid: rgba(255, 255, 255, 0.035);
+  --site-glow: rgba(124, 242, 176, 0.12);
+}
+
+.site-canvas {
+  position: relative;
+  isolation: isolate;
+  background-color: var(--background);
+  background-image: radial-gradient(circle at 85% -8%, var(--site-glow), transparent 42%);
+  background-repeat: no-repeat;
+  background-size: 100% 960px;
+}
+
+.site-canvas::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(var(--site-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--site-grid) 1px, transparent 1px);
+  background-size: 56px 56px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 520px, transparent 960px);
+  mask-image: linear-gradient(to bottom, #000 0, #000 520px, transparent 960px);
 }
 
 @layer base {

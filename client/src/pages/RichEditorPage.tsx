@@ -93,7 +93,7 @@ export function RichEditorPage() {
   };
 
   return (
-    <div className="flex h-[100dvh] flex-col bg-background text-foreground">
+    <div className="site-canvas flex h-[100dvh] flex-col text-foreground">
       <header
         className="fixed inset-x-0 top-0 z-50 h-14 border-b border-border bg-background"
         style={{

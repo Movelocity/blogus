@@ -58,7 +58,7 @@ export function PostLayout() {
 
   return (
     <PostTocContext.Provider value={{ setHeadings }}>
-      <div className="flex min-h-dvh flex-col bg-background text-foreground">
+      <div className="site-canvas flex min-h-dvh flex-col text-foreground">
         <Navigation />
 
         {hasToc && !drawerOpen && (

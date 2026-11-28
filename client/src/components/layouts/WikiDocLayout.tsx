@@ -30,7 +30,7 @@ export function WikiDocLayout() {
 
   return (
     <PostTocContext.Provider value={{ setHeadings }}>
-      <div className="v2-doc flex min-h-dvh flex-col">
+      <div className="v2-doc site-canvas flex min-h-dvh flex-col">
         <Navigation />
 
         {hasToc && !drawerOpen && (

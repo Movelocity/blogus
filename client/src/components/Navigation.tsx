@@ -60,7 +60,7 @@ export function Navigation({ variant = "default" }: { variant?: "default" | "lan
   const headerBg =
     variant === "landing"
       ? "bg-[color-mix(in_oklab,var(--lp-bg)_88%,transparent)] backdrop-blur-md"
-      : "bg-background";
+      : "bg-[color-mix(in_oklab,var(--background)_88%,transparent)] backdrop-blur-md";
   const panelBg = variant === "landing" ? "bg-[var(--lp-bg)]" : "bg-background";
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const { theme, toggle } = useTheme();

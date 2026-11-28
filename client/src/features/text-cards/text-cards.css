@@ -3,7 +3,7 @@
 .tc-page,
 .tc-workspace-dialog-backdrop {
   /* 默认深色（与 html.dark 一致，避免类名未就绪时闪屏） */
-  --tc-page: #0f172a;
+  --tc-page: #0b0d10;
   --tc-panel: #1e293b;
   --tc-line: #334155;
   --tc-topbar-line: #1e293b;
@@ -77,7 +77,7 @@
 html.dark .tc-page,
 html.dark .tc-workspace-dialog-backdrop {
   /* 与默认值相同，显式声明便于维护 */
-  --tc-page: #0f172a;
+  --tc-page: #0b0d10;
   --tc-panel: #1e293b;
   --tc-line: #334155;
   --tc-topbar-line: #1e293b;
@@ -89,7 +89,7 @@ html.dark .tc-workspace-dialog-backdrop {
 
 html.light .tc-page,
 html.light .tc-workspace-dialog-backdrop {
-  --tc-page: #f8fafc;
+  --tc-page: #f6f5f0;
   --tc-panel: #ffffff;
   --tc-line: #cbd5e1;
   --tc-topbar-line: #e2e8f0;
