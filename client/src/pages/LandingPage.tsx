@@ -10,64 +10,16 @@ import "./landing.css";
 
 const RECENT_LIMIT = 5;
 
-interface TerminalLine {
-  /** 命令行（带提示符）或普通输出 */
-  prompt?: string;
-  text: string;
-  tone?: "accent" | "muted" | "ink";
-  /** 输出本行后等待的毫秒数 */
-  delay: number;
-}
-
-const TERMINAL_LINES: TerminalLine[] = [
-  { prompt: "$ ", text: "whoami", tone: "ink", delay: 420 },
-  { text: "程序员 · 关注系统设计与工程实践", tone: "muted", delay: 300 },
-  { text: "", delay: 120 },
-  { prompt: "$ ", text: "cat focus.txt", tone: "ink", delay: 420 },
-  { text: "系统设计 · 工程秩序 · 工具哲学", tone: "muted", delay: 300 },
-  { text: "", delay: 120 },
-  { prompt: "$ ", text: "cat principles.txt", tone: "ink", delay: 420 },
-  { text: "长期主义，少即是多。", tone: "accent", delay: 250 },
-  { text: "让工具像光一样安静塑形。", tone: "accent", delay: 0 },
-];
-
-const TONE_CLASS: Record<NonNullable<TerminalLine["tone"]>, string> = {
-  accent: "text-[var(--lp-acc)]",
-  muted: "text-[var(--lp-muted)]",
-  ink: "text-[var(--lp-ink)]",
-};
-
-function prefersReducedMotion() {
-  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
-
-/** 逐行输出的终端装饰；减少动效时直接显示全部内容 */
-function TerminalCard() {
-  const [shown, setShown] = useState(() => (prefersReducedMotion() ? TERMINAL_LINES.length : 0));
-
-  useEffect(() => {
-    if (shown >= TERMINAL_LINES.length) return;
-    const timer = window.setTimeout(() => setShown((n) => n + 1), TERMINAL_LINES[shown].delay);
-    return () => window.clearTimeout(timer);
-  }, [shown]);
-
+/** 首页发光卡片：只展示站点名与主题列表，不含观点文案 */
+function ShineCard() {
   return (
-    <div className="lp-term lp-rise" style={{ "--lp-delay": "160ms" } as CSSProperties}>
-      <div className="lp-term-bar">
-        <span style={{ background: "#ff5f57" }} />
-        <span style={{ background: "#febc2e" }} />
-        <span style={{ background: "#28c840" }} />
-        <em>~/blogus — zsh</em>
-      </div>
-      <pre className="lp-term-body" aria-label="站点简介终端示例">
-        {TERMINAL_LINES.slice(0, shown).map((line, index) => (
-          <div key={index} className={TONE_CLASS[line.tone ?? "muted"]}>
-            {line.prompt ? <span className="text-[var(--lp-acc)]">{line.prompt}</span> : null}
-            {line.text || " "}
-          </div>
+    <div className="lp-shine lp-rise" style={{ "--lp-delay": "160ms" } as CSSProperties}>
+      <p className="lp-shine-name m-0">站内主题</p>
+      <ul className="lp-shine-topics m-0 mt-6 list-none p-0">
+        {siteConfig.card.topics.map((topic) => (
+          <li key={topic}>{topic}</li>
         ))}
-        {shown < TERMINAL_LINES.length ? <span className="lp-cursor" /> : null}
-      </pre>
+      </ul>
     </div>
   );
 }
@@ -98,7 +50,7 @@ function RecentPosts() {
         <div>
           <p className="lp-label m-0">// 02 — latest</p>
           <h2 id="lp-recent-title" className="m-0 mt-3 text-[clamp(2rem,4vw,2.875rem)] font-bold leading-tight tracking-[-0.02em]">
-            最近写下的
+            最近文章
           </h2>
         </div>
         <Link className="lp-btn" to="/posts">
@@ -156,7 +108,6 @@ export function LandingPage() {
               {hero.title[0]}
               <br />
               <span className="lp-grad">{hero.title[1]}</span>
-              <span className="lp-cursor" />
             </h1>
             <p className="lp-muted mb-0 mt-8 max-w-xl text-[17px] leading-8">{hero.lead}</p>
             <div className="mt-10 flex flex-wrap gap-3">
@@ -169,7 +120,7 @@ export function LandingPage() {
             </div>
           </div>
 
-          <TerminalCard />
+          <ShineCard />
         </section>
 
         <section className="pb-4" aria-labelledby="lp-dimensions-title">
@@ -200,10 +151,6 @@ export function LandingPage() {
         </section>
 
         <RecentPosts />
-
-        <p className="lp-watermark" aria-hidden="true">
-          光与代码
-        </p>
       </main>
 
       <Footer />
