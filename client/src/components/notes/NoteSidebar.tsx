@@ -39,16 +39,14 @@ interface DayCell {
   isToday: boolean;
 }
 
+/** 日历密度：有笔记的日子用 note-accent 按强度着色，今天实心高亮 */
 function densityClass(count: number, isToday: boolean): string {
-  if (isToday) {
-    if (count <= 0) return "bg-red-500/15 text-red-600 dark:bg-red-500/15 dark:text-red-400";
-    return "bg-red-500/25 text-red-700 dark:bg-red-500/25 dark:text-red-300";
-  }
+  if (isToday) return "bg-note-accent font-semibold text-note-accent-ink";
   if (count <= 0) return "";
-  if (count === 1) return "bg-gray-300/20 text-gray-700 dark:bg-gray-500/20  dark:text-gray-400";
-  if (count <= 3) return "bg-gray-300/40 text-gray-700 dark:bg-gray-500/40  dark:text-gray-400";
-  if (count <= 6) return "bg-gray-300/60 text-gray-700 dark:bg-gray-500/60  dark:text-gray-400";
-  return "bg-gray-300/80 text-gray-700 dark:bg-gray-600/80  dark:text-gray-400";
+  if (count === 1) return "bg-note-accent/[0.12] text-foreground";
+  if (count <= 3) return "bg-note-accent/[0.22] text-foreground";
+  if (count <= 6) return "bg-note-accent/[0.34] text-foreground";
+  return "bg-note-accent/[0.46] text-foreground";
 }
 
 /**

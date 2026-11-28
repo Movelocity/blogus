@@ -2,6 +2,7 @@ import type {
   ApiErrorResponse,
   BlogFolder,
   BlogPost,
+  BlogPostSummary,
   CreatePostInput,
   CurrentUser,
   PostVisibility,
@@ -93,6 +94,16 @@ export function listPosts(options: { visibility?: PostVisibility } = {}) {
   }
 
   return request<{ posts: BlogPost[] }>(`/posts${params.size ? `?${params.toString()}` : ""}`);
+}
+
+/** 管理端列表：只返回摘要（不含正文），正文在选中文章时按 slug 单独获取 */
+export function listPostSummaries(options: { visibility?: PostVisibility } = {}) {
+  const params = new URLSearchParams({ fields: "summary" });
+  if (options.visibility) {
+    params.set("visibility", options.visibility);
+  }
+
+  return request<{ posts: BlogPostSummary[] }>(`/posts?${params.toString()}`);
 }
 
 export function getPostBySlug(slug: string, options: { visibility?: PostVisibility } = {}) {

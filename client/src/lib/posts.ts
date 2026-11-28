@@ -11,7 +11,7 @@ const monthFormatter = new Intl.DateTimeFormat("zh-CN", {
   month: "long"
 });
 
-export function getPostDate(post: BlogPost) {
+export function getPostDate(post: Pick<BlogPost, "publishedAt" | "createdAt">) {
   return post.publishedAt ?? post.createdAt;
 }
 

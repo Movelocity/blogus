@@ -32,6 +32,8 @@
   --radius: 0.25rem;
   /* 侧边栏：比正文背景略灰，区分区域 */
   --sidebar: oklch(0.95 0.003 90);
+  --note-accent: #0b7a55;
+  --note-accent-ink: #ffffff;
 }
 
 /* 深色主题 - 系统偏好回退 */
@@ -62,6 +64,8 @@
     --ring: oklch(0.62 0.2 28);
     /* 侧边栏：比正文背景略亮，区分区域 */
     --sidebar: rgb(40, 40, 44);
+    --note-accent: #7cf2b0;
+    --note-accent-ink: #04140b;
   }
 }
 
@@ -91,6 +95,8 @@
   --input: oklch(0.95 0.004 260);
   --ring: oklch(0.18 0.01 260);
   --sidebar: oklch(0.95 0.003 90);
+  --note-accent: #0b7a55;
+  --note-accent-ink: #ffffff;
 }
 
 /* 深色主题 - 显式 .dark class（优先级高于 media query） */
@@ -119,9 +125,13 @@
   --input: oklch(0.22 0.008 255);
   --ring: oklch(0.62 0.2 28);
   --sidebar: rgb(40, 40, 44);
+  --note-accent: #7cf2b0;
+  --note-accent-ink: #04140b;
 }
 
 @theme inline {
+  --color-note-accent: var(--note-accent);
+  --color-note-accent-ink: var(--note-accent-ink);
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial,
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;

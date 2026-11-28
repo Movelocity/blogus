@@ -240,7 +240,7 @@ export function NoteCard({ note, isOwner, onUpdate, onDelete, onArchive, notify 
                 onClick={() => setIsPublic(!isPublic)}
                 className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm transition-colors ${
                   isPublic
-                    ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400"
+                    ? "bg-note-accent/10 text-note-accent"
                     : "text-muted-foreground hover:bg-muted/60"
                 }`}
               >

@@ -14,12 +14,12 @@ export const siteConfig = {
     eyebrow: "技术生活新纪元",
     title: ["光与代码，", "塑成日常"],
     lead:
-      "这里分享的不是功能清单，而是技术如何退居幕后——在架构取舍、工具选型与工程秩序里，寻找能住进日常的克制与质感。",
+      "围绕系统设计、工程实践与工具选型展开写作，关注架构取舍与长期可维护性，也记录技术之外的生活思考。",
     secondary:
       "独立项目与系统设计是入口；真正想传递的，是一种看待代码的方式：长期主义、少即是多，让工具像光一样安静塑形，而不是争夺注意力。",
-    /** 站点一句话简介（SEO、分享卡片） */
+    /** 站点一句话简介（SEO、分享卡片；与 index.html 的 meta description 保持一致） */
     description:
-      "分享系统设计与技术生活理念。架构取舍、工具哲学与工程秩序——为追求质感的技术生活者，留下一套能住进日常的思考方式。",
+      "伟康技术小站，分享系统设计、工程实践与工具选型的长期思考，关注架构取舍与长期可维护性，并探索技术与日常生活的平衡。",
   },
 
   /** 主 CTA */
@@ -43,34 +43,29 @@ export const siteConfig = {
     { name: "日历", to: "/calendar" },
   ],
 
-  /** Bento 卡片 */
-  bentoItems: [
+  /** 五个写作维度（首页卡片） */
+  dimensions: [
     {
-      className: "bg-[#264653] text-white md:col-span-6",
       label: "Architecture",
       title: "系统与架构",
       description: "复杂度的边界、服务的拆分与演进——分享那些愿意慢下来的设计判断。",
     },
     {
-      className: "bg-accent text-accent-foreground md:col-span-6",
       label: "Craft",
       title: "工程秩序",
       description: "命名、模块与协作习惯构成看不见的底座；秩序本身，就是一种工程美学。",
     },
     {
-      className: "bg-[#e9c46a] text-[#1a1408] md:col-span-4",
       label: "Tools",
       title: "工具哲学",
       description: "编辑器、CLI 与自托管不是炫技清单，而是延伸意志、缩短距离的外骨骼。",
     },
     {
-      className: "bg-card text-card-foreground border border-foreground/10 md:col-span-4",
       label: "Sources",
       title: "思想源头",
       description: "书页与长文里借来的视角，反哺日常里的架构决策与产品取舍。",
     },
     {
-      className: "bg-[#2a9d8f] text-white md:col-span-4",
       label: "Evolution",
       title: "演进脉络",
       description: "理念随项目迭代而变；回看的不是流水账，而是思路如何一步步成形。",
@@ -79,7 +74,7 @@ export const siteConfig = {
 
   /** 页脚 */
   footer: {
-    blurb: "技术理念与个人实践的长期分享，面向愿意慢下来的读者。",
+    blurb: "系统设计、工程实践与工具选型的长期记录，面向关注技术质量的读者。",
     copyright: "伟康技术小站 · 技术理念与生活质感",
   },
 

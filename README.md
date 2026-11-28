@@ -111,7 +111,7 @@ blogus-cli login
 | `POST /api/auth/refresh` | 刷新 token |
 | `POST /api/auth/logout` | 登出 |
 | `GET/POST /api/auth/invites` | 邀请码管理 |
-| `GET /api/posts` | 文章列表；`visibility=all` 需登录 |
+| `GET /api/posts` | 文章列表；`visibility=all` 需登录；`fields=summary` 不返回正文（管理端列表与首页使用） |
 | `GET /api/posts/:slug` | 文章详情 |
 | `POST /api/posts` | 创建文章 |
 | `PATCH /api/posts/:id` | 更新文章 |

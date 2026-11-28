@@ -52,14 +52,22 @@ function ThemeIcon({ theme }: { theme: "light" | "dark" }) {
   );
 }
 
-export function Navigation() {
+/**
+ * variant="landing"：首页使用独立配色（.lp），顶栏与之融为一体；其余页面保持 bg-background。
+ */
+export function Navigation({ variant = "default" }: { variant?: "default" | "landing" } = {}) {
   const { hidden } = useScrollHide();
+  const headerBg =
+    variant === "landing"
+      ? "bg-[color-mix(in_oklab,var(--lp-bg)_88%,transparent)] backdrop-blur-md"
+      : "bg-background";
+  const panelBg = variant === "landing" ? "bg-[var(--lp-bg)]" : "bg-background";
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const { theme, toggle } = useTheme();
 
   return (
     <header
-      className="fixed inset-x-0 top-0 z-50 h-14 border-b border-border bg-background transition-transform duration-500"
+      className={`fixed inset-x-0 top-0 z-50 h-14 border-b border-border transition-transform duration-500 ${headerBg}`}
       style={{
         transitionTimingFunction: "cubic-bezier(0.16, 1, 0.3, 1)",
         transform: hidden && !isMobileMenuOpen ? "translateY(-100%)" : "translateY(0)",
@@ -114,11 +122,11 @@ export function Navigation() {
       </div>
 
       <div
-        className={`fixed inset-x-0 top-14 bottom-0 z-40 border-t border-border bg-background transition-opacity min-[900px]:hidden ${
+        className={`fixed inset-x-0 top-14 bottom-0 z-40 border-t border-border transition-opacity min-[900px]:hidden ${panelBg} ${
           isMobileMenuOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
         }`}
       >
-        <nav className="flex flex-col gap-1 px-4 py-3 bg-background">
+        <nav className={`flex flex-col gap-1 px-4 py-3 ${panelBg}`}>
           {navLinks.map((link) => (
             <NavLink
               key={link.to}

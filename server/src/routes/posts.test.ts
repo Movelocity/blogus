@@ -18,6 +18,11 @@ class InMemoryPostRepository implements PostRepository {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
+  async listPostSummaries(options: { visibility?: PostVisibility } = {}) {
+    const posts = await this.listPosts(options);
+    return posts.map(({ content: _content, ...summary }) => summary);
+  }
+
   async getPostBySlug(slug: string, options: { visibility?: PostVisibility } = {}) {
     const post = Array.from(this.posts.values()).find(
       (item) => item.slug === slug && ((options.visibility ?? "published") === "all" || item.status === "published")
@@ -305,4 +310,27 @@ test("returns clear 400 and 404 errors", async (t) => {
       message: "Post not found"
     }
   });
+});
+
+test("management list can omit post bodies with fields=summary", async (t) => {
+  const { app } = await buildTestApp();
+  t.after(async () => app.close());
+
+  const created = await app.inject({
+    method: "POST",
+    url: "/api/posts",
+    payload: { title: "摘要列表", content: "# 正文不应出现在列表里", status: "published" }
+  });
+  assert.equal(created.statusCode, 201);
+
+  const summaryList = await app.inject({ method: "GET", url: "/api/posts?visibility=all&fields=summary" });
+  assert.equal(summaryList.statusCode, 200);
+  const { posts } = summaryList.json() as { posts: Array<Record<string, unknown>> };
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0]?.title, "摘要列表");
+  assert.equal("content" in (posts[0] ?? {}), false);
+
+  const fullList = await app.inject({ method: "GET", url: "/api/posts?visibility=all" });
+  const fullPosts = (fullList.json() as { posts: Array<{ content: string }> }).posts;
+  assert.equal(fullPosts[0]?.content, "# 正文不应出现在列表里");
 });

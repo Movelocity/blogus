@@ -92,7 +92,7 @@ export function NoteEditor({ onSubmit, loading = false }: NoteEditorProps) {
             aria-pressed={isPublic}
             className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm transition-colors disabled:opacity-60 ${
               isPublic
-                ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400"
+                ? "bg-note-accent/10 text-note-accent"
                 : "bg-muted/50 text-muted-foreground"
             }`}
           >

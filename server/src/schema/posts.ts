@@ -21,7 +21,9 @@ export const updatePostSchema = z.object({
 });
 
 export const listPostsQuerySchema = z.object({
-  visibility: z.enum(["published", "archived", "draft", "all"]).optional().default("published")
+  visibility: z.enum(["published", "archived", "draft", "all"]).optional().default("published"),
+  /** summary：不返回正文 content，仅用于列表；默认 full 保持原有行为 */
+  fields: z.enum(["full", "summary"]).optional().default("full")
 });
 
 export const calendarQuerySchema = z.object({

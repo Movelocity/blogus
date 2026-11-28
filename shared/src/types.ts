@@ -16,6 +16,9 @@ export interface BlogPost {
   publishedAt?: string;
 }
 
+/** 列表用的文章摘要：不含正文，管理端列表据此渲染，正文按需单独拉取 */
+export type BlogPostSummary = Omit<BlogPost, "content">;
+
 export interface BlogFolder {
   id: string;
   name: string;

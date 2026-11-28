@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
-import type { BlogPost, CreatePostInput, PostStatus, PostVisibility, UpdatePostInput } from "@blogus/shared";
-import { and, desc, eq, ne } from "drizzle-orm";
+import type {
+  BlogPost,
+  BlogPostSummary,
+  CreatePostInput,
+  PostStatus,
+  PostVisibility,
+  UpdatePostInput
+} from "@blogus/shared";
+import { and, desc, eq, getTableColumns, ne, type SQL } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import * as schema from "../db/schema.js";
 import { posts } from "../db/schema.js";
@@ -10,6 +17,7 @@ export type PostsDatabase = PostgresJsDatabase<typeof schema>;
 
 export interface PostRepository {
   listPosts(options?: { visibility?: PostVisibility }): Promise<BlogPost[]>;
+  listPostSummaries(options?: { visibility?: PostVisibility }): Promise<BlogPostSummary[]>;
   getPostBySlug(slug: string, options?: { visibility?: PostVisibility }): Promise<BlogPost | null>;
   createPost(input: CreatePostInput): Promise<BlogPost>;
   updatePost(id: string, input: UpdatePostInput): Promise<BlogPost | null>;
@@ -17,6 +25,9 @@ export interface PostRepository {
 }
 
 type PostRow = typeof posts.$inferSelect;
+
+/** 列表查询不读取 content 列，避免把所有正文从数据库搬到应用层 */
+const { content: _content, ...postSummaryColumns } = getTableColumns(posts);
 
 export function slugify(input: string) {
   return input
@@ -26,12 +37,11 @@ export function slugify(input: string) {
     .replace(/^-|-$/g, "");
 }
 
-function toBlogPost(row: PostRow): BlogPost {
+function toBlogPostSummary(row: Omit<PostRow, "content">): BlogPostSummary {
   return {
     id: row.id,
     title: row.title,
     slug: row.slug,
-    content: row.content,
     excerpt: row.excerpt ?? undefined,
     coverImageUrl: row.coverImageUrl ?? undefined,
     tags: row.tags ?? [],
@@ -41,6 +51,14 @@ function toBlogPost(row: PostRow): BlogPost {
     updatedAt: row.updatedAt.toISOString(),
     publishedAt: row.publishedAt?.toISOString()
   };
+}
+
+function toBlogPost(row: PostRow): BlogPost {
+  return { ...toBlogPostSummary(row), content: row.content };
+}
+
+function visibilityCondition(visibility: PostVisibility): SQL | undefined {
+  return visibility === "all" ? undefined : eq(posts.status, visibility);
 }
 
 function isUniqueViolation(error: unknown) {
@@ -61,23 +79,22 @@ export class DrizzlePostRepository implements PostRepository {
 
   async listPosts(options: { visibility?: PostVisibility } = {}) {
     const visibility = options.visibility ?? "published";
-    const query = this.db.select().from(posts);
-
-    const rows = await (() => {
-      switch (visibility) {
-        case "published":
-          return query.where(eq(posts.status, "published")).orderBy(desc(posts.createdAt));
-        case "draft":
-          return query.where(eq(posts.status, "draft")).orderBy(desc(posts.createdAt));
-        case "archived":
-          return query.where(eq(posts.status, "archived")).orderBy(desc(posts.createdAt));
-        case "all":
-        default:
-          return query.orderBy(desc(posts.createdAt));
-      }
-    })();
-
+    const rows = await this.db
+      .select()
+      .from(posts)
+      .where(visibilityCondition(visibility))
+      .orderBy(desc(posts.createdAt));
     return rows.map(toBlogPost);
+  }
+
+  async listPostSummaries(options: { visibility?: PostVisibility } = {}) {
+    const visibility = options.visibility ?? "published";
+    const rows = await this.db
+      .select(postSummaryColumns)
+      .from(posts)
+      .where(visibilityCondition(visibility))
+      .orderBy(desc(posts.createdAt));
+    return rows.map(toBlogPostSummary);
   }
 
   async getPostBySlug(slug: string, options: { visibility?: PostVisibility } = {}) {

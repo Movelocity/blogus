@@ -30,8 +30,11 @@ export function createPostRoutes(
         }
       }
 
+      const options = { visibility: query.visibility as PostVisibility };
       return {
-        posts: await repository.listPosts({ visibility: query.visibility as PostVisibility })
+        posts: query.fields === "summary"
+          ? await repository.listPostSummaries(options)
+          : await repository.listPosts(options)
       };
     });
 

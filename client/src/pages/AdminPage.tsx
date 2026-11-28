@@ -1,17 +1,18 @@
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { type ReactNode, type SubmitEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { BlogFolder, BlogPost, CurrentUser, PostStatus } from "@blogus/shared";
+import type { BlogFolder, BlogPost, BlogPostSummary, CurrentUser, PostStatus } from "@blogus/shared";
 import { siteConfig } from "../config/site";
 import {
   createFolder as createFolderApi,
   createPost,
   deleteFolder as deleteFolderApi,
   deletePost,
+  getPostBySlug,
   listFolders,
-  listPosts,
+  listPostSummaries,
   logout,
-  refreshSession,
   renameFolder as renameFolderApi,
+  SessionExpiredError,
   updatePost,
   uploadFile,
   whoami,
@@ -121,7 +122,9 @@ export function AdminPage() {
   const [excerpt, setExcerpt] = useState("");
   const [coverImageUrl, setCoverImageUrl] = useState("");
   const [tagsText, setTagsText] = useState("");
-  const [posts, setPosts] = useState<BlogPost[]>([]);
+  const [posts, setPosts] = useState<BlogPostSummary[]>([]);
+  /** 当前文章已保存的正文（服务端版本）；列表只有摘要，正文选中后才加载。null 表示尚未加载 */
+  const [savedContent, setSavedContent] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>("edit");
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -170,17 +173,17 @@ export function AdminPage() {
       currentTags.some((tag, index) => tag !== selectedPost.tags[index]);
     return (
       title !== selectedPost.title ||
-      content !== selectedPost.content ||
+      (savedContent !== null && content !== savedContent) ||
       excerpt !== (selectedPost.excerpt ?? "") ||
       coverImageUrl !== (selectedPost.coverImageUrl ?? "") ||
       tagsChanged
     );
-  }, [selectedPost, title, content, excerpt, coverImageUrl, tagsText]);
+  }, [selectedPost, savedContent, title, content, excerpt, coverImageUrl, tagsText]);
 
   // 目录是独立实体（folders 表）：空目录也展示；folderId 指向他人目录的文章按未收录处理
   const groupedPosts = useMemo(() => {
-    const byFolder = new Map<string, BlogPost[]>();
-    const unfiled: BlogPost[] = [];
+    const byFolder = new Map<string, BlogPostSummary[]>();
+    const unfiled: BlogPostSummary[] = [];
     const knownIds = new Set(folders.map((f) => f.id));
     for (const p of posts) {
       if (p.folderId && knownIds.has(p.folderId)) {
@@ -235,6 +238,7 @@ export function AdminPage() {
   function applyPostFields(post: BlogPost) {
     setTitle(post.title);
     setContent(post.content);
+    setSavedContent(post.content);
     setExcerpt(post.excerpt ?? "");
     setCoverImageUrl(post.coverImageUrl ?? "");
     setTagsText(post.tags.join(", "));
@@ -258,6 +262,7 @@ export function AdminPage() {
     setError(null);
     setActionMenuOpen(false);
     appliedIdRef.current = null;
+    setSavedContent(null);
   }
 
   function startNewPost(folderId: string | null = null) {
@@ -275,7 +280,7 @@ export function AdminPage() {
   }
 
   async function refreshPosts() {
-    const result = await listPosts({ visibility: "all" });
+    const result = await listPostSummaries({ visibility: "all" });
     setPosts(result.posts);
   }
 
@@ -285,21 +290,18 @@ export function AdminPage() {
   }
 
   useEffect(() => {
-    (async () => {
-      const refreshed = await refreshSession();
-      if (!refreshed) {
-        setAuthChecked(true);
-        return;
-      }
-      Promise.all([whoami(), listPosts({ visibility: "all" }), listFolders()])
-        .then(([cu, result, folderResult]) => {
-          setUser(cu.user);
-          setFolders(folderResult.folders);
-          setPosts(result.posts);
-        })
-        .catch((e: unknown) => setError(e instanceof Error ? e.message : "加载失败"))
-        .finally(() => setAuthChecked(true));
-    })();
+    // 三个请求并行发出；未登录时 request() 内部刷新失败，会触发 session-expired 跳转登录页
+    Promise.all([whoami(), listPostSummaries({ visibility: "all" }), listFolders()])
+      .then(([cu, result, folderResult]) => {
+        setUser(cu.user);
+        setFolders(folderResult.folders);
+        setPosts(result.posts);
+      })
+      .catch((e: unknown) => {
+        if (e instanceof SessionExpiredError) return;
+        setError(e instanceof Error ? e.message : "加载失败");
+      })
+      .finally(() => setAuthChecked(true));
   }, []);
 
   async function handleLogout() {
@@ -324,6 +326,8 @@ export function AdminPage() {
   // Ctrl/Cmd+S 快捷保存也会走这里；saving 期间重入直接忽略
   async function savePost() {
     if (saving) return;
+    // 选中文章的正文尚未加载完成时禁止保存，否则会把空白编辑器内容写回服务端
+    if (selectedPost && savedContent === null) return;
     setError(null);
     setSaving(true);
     try {
@@ -331,11 +335,13 @@ export function AdminPage() {
         const r = await updatePost(selectedPost.id, { title, content, excerpt, coverImageUrl, tags });
         setMessage(`已保存：${r.post.title}`);
         appliedIdRef.current = r.post.id;
+        setSavedContent(r.post.content);
         await refreshPosts();
       } else {
         const r = await createPost({ title, content, excerpt, coverImageUrl, tags, folderId: draftFolderId, status: "draft" });
         setMessage(`草稿已创建：${r.post.title}`);
         appliedIdRef.current = r.post.id;
+        setSavedContent(r.post.content);
         await refreshPosts();
         setSearchParams({ id: r.post.id }, { replace: true });
       }
@@ -395,9 +401,21 @@ export function AdminPage() {
       setError("文章不存在或已删除");
       return;
     }
-    if (appliedIdRef.current !== selectedId) {
-      applyPostFields(post);
-    }
+    if (appliedIdRef.current === selectedId) return;
+
+    // 列表无正文：先清空编辑器，避免加载期间把上一篇内容当作当前文章编辑
+    clearEditor(null);
+    let cancelled = false;
+    getPostBySlug(post.slug, { visibility: "all" })
+      .then((r) => {
+        if (!cancelled) applyPostFields(r.post);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : "加载文章失败");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [selectedId, posts, authChecked, setSearchParams]);
 
   if (!authChecked || !user) {
@@ -442,10 +460,16 @@ export function AdminPage() {
     }
   }
 
-  function discardChanges() {
+  async function discardChanges() {
     if (!selectedPost) return;
-    applyPostFields(selectedPost);
-    setMessage("已放弃未保存的修改");
+    setError(null);
+    try {
+      const r = await getPostBySlug(selectedPost.slug, { visibility: "all" });
+      applyPostFields(r.post);
+      setMessage("已放弃未保存的修改");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "放弃修改失败");
+    }
   }
 
   function handleDiscardChanges() {
@@ -552,7 +576,7 @@ export function AdminPage() {
     }
   }
 
-  function renderPostRow(post: BlogPost, indent = false) {
+  function renderPostRow(post: BlogPostSummary, indent = false) {
     return (
       <button
         key={post.id}
