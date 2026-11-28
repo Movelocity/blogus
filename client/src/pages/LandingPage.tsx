@@ -31,16 +31,47 @@ const TOOLS = [
   },
 ] as const;
 
-/** 首页发光卡片：只展示站点名与主题列表，不含观点文案 */
-function ShineCard() {
+/** 首屏插画：抽象的轨道与光点，不带主题隐喻，只作为安静的视觉背景，不放文案 */
+function ArtCard() {
   return (
-    <div className="lp-shine lp-rise" style={{ "--lp-delay": "160ms" } as CSSProperties}>
-      <p className="lp-shine-name m-0">站内主题</p>
-      <ul className="lp-shine-topics m-0 mt-6 list-none p-0">
-        {siteConfig.card.topics.map((topic) => (
-          <li key={topic}>{topic}</li>
-        ))}
-      </ul>
+    <div className="lp-art lp-rise" style={{ "--lp-delay": "160ms" } as CSSProperties} aria-hidden="true">
+      <svg viewBox="0 0 400 500" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <pattern id="lp-art-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+            <circle cx="12" cy="12" r="1" fill="var(--lp-dim)" opacity=".5" />
+          </pattern>
+          <radialGradient id="lp-art-glow" cx="50%" cy="50%" r="50%">
+            <stop offset="0" stopColor="var(--lp-acc)" stopOpacity=".3" />
+            <stop offset="1" stopColor="var(--lp-acc-2)" stopOpacity="0" />
+          </radialGradient>
+          <linearGradient id="lp-art-core" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stopColor="var(--lp-acc)" />
+            <stop offset="1" stopColor="var(--lp-acc-2)" />
+          </linearGradient>
+        </defs>
+
+        <rect width="400" height="500" fill="url(#lp-art-dots)" />
+
+        <circle cx="200" cy="250" r="190" fill="url(#lp-art-glow)" />
+
+        <g transform="translate(200 250)">
+          {/* 三条倾斜的轨道 */}
+          <g fill="none" stroke="var(--lp-dim)" strokeOpacity=".6" strokeWidth="1">
+            <ellipse rx="168" ry="62" transform="rotate(-18)" />
+            <ellipse rx="124" ry="46" transform="rotate(34)" />
+            <circle r="92" />
+          </g>
+
+          {/* 轨道上的光点 */}
+          <circle cx="168" cy="0" r="5" fill="var(--lp-acc)" transform="rotate(-18)" />
+          <circle cx="0" cy="46" r="4" fill="var(--lp-acc-2)" transform="rotate(34)" />
+          <circle cx="-92" cy="0" r="3.5" fill="var(--lp-ink)" opacity=".8" />
+
+          {/* 中心核 */}
+          <circle r="46" fill="url(#lp-art-core)" opacity=".9" />
+          <circle r="5" fill="var(--lp-panel)" />
+        </g>
+      </svg>
     </div>
   );
 }
@@ -226,7 +257,7 @@ export function LandingPage() {
             </div>
           </div>
 
-          <ShineCard />
+          <ArtCard />
         </section>
 
         <RecentPosts posts={posts} />

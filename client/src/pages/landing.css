@@ -185,33 +185,26 @@
   transform: translateY(-2px);
 }
 
-/* 首页发光卡片：纯展示，无观点文案 */
-.lp-shine {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  min-height: 300px;
-  padding: 40px;
-  border: 1px solid var(--lp-line-2);
-  border-radius: 18px;
-  background:
-    radial-gradient(120% 90% at 0% 0%, var(--lp-glow), transparent 60%),
-    var(--lp-panel);
-  box-shadow: var(--lp-shadow), 0 0 80px -20px var(--lp-glow);
+/* 首屏插画：纯图形，不放文字 */
+.lp-art {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  min-height: 420px;
+  max-height: 560px;
+  aspect-ratio: 4 / 5;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
-.lp-shine-name {
-  font-size: 28px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--lp-ink);
-}
-
-.lp-shine-topics li {
-  padding: 12px 0;
-  border-top: 1px solid var(--lp-line);
-  font-size: 15px;
-  color: var(--lp-muted);
+.lp-art svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 /* 工具卡片 */

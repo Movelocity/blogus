@@ -24,11 +24,6 @@ export const siteConfig = {
     to: "/posts",
   },
 
-  /** 首页卡片：站内主题速览（纯事实，不含观点） */
-  card: {
-    topics: ["命令行与开发工具", "AI Agent", "架构与设计", "神经科学", "动画与文化"],
-  },
-
   /** 导航链接（桌面端） */
   navLinks: [
     { name: "文章", to: "/blog" },
