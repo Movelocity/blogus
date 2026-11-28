@@ -214,15 +214,14 @@
   color: var(--lp-muted);
 }
 
-/* 维度卡片 */
-.lp-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 28px;
-  min-height: 220px;
-  padding: 26px;
+/* 工具卡片 */
+.lp-tools {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+
+.lp-tool {
   overflow: hidden;
   border: 1px solid var(--lp-line);
   border-radius: 14px;
@@ -232,9 +231,28 @@
     transform 0.25s ease;
 }
 
-.lp-card:hover {
-  border-color: color-mix(in oklab, var(--lp-acc) 40%, transparent);
+.lp-tool:hover {
   transform: translateY(-3px);
+  border-color: var(--lp-line-2);
+}
+
+.lp-tool-vis {
+  height: 160px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--lp-line);
+  background: var(--lp-panel-2);
+}
+
+.lp-tool-body {
+  padding: 22px;
+}
+
+.lp-tool-path {
+  display: block;
+  margin-top: 14px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--lp-dim);
 }
 
 /* 最近文章行 */
@@ -326,6 +344,12 @@
   .lp-cursor,
   .lp-skeleton {
     animation: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .lp-tools {
+    grid-template-columns: 1fr;
   }
 }
 

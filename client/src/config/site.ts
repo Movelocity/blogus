@@ -29,47 +29,11 @@ export const siteConfig = {
     topics: ["命令行与开发工具", "AI Agent", "架构与设计", "神经科学", "动画与文化"],
   },
 
-  /** Collections 区块标题 */
-  collections: {
-    title: "内容分类",
-    subtitle: "Topics",
-    description: "按主题整理的文章。",
-  },
-
   /** 导航链接（桌面端） */
   navLinks: [
     { name: "文章", to: "/blog" },
     { name: "时间线", to: "/archive" },
     { name: "日历", to: "/calendar" },
-  ],
-
-  /** 主题卡片（首页） */
-  dimensions: [
-    {
-      label: "Dev",
-      title: "命令行与开发工具",
-      description: "CLI、编辑器与开发流程相关的文章。",
-    },
-    {
-      label: "Agents",
-      title: "AI Agent",
-      description: "Agent 框架与相关实践的记录。",
-    },
-    {
-      label: "Design",
-      title: "架构与设计",
-      description: "系统设计与架构相关的文章。",
-    },
-    {
-      label: "Neuro",
-      title: "神经科学",
-      description: "阅读神经科学内容时的笔记。",
-    },
-    {
-      label: "Culture",
-      title: "动画与文化",
-      description: "动画、书籍与文化相关的文章。",
-    },
   ],
 
   /** 页脚 */
