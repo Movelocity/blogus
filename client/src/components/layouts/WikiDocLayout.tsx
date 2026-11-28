@@ -36,7 +36,7 @@ export function WikiDocLayout() {
         {hasToc && !drawerOpen && (
           <button
             aria-label="打开目录"
-            className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] z-30 flex items-center gap-2 rounded-full bg-[#4e6ef2] p-3 text-sm font-medium text-white shadow-lg transition hover:bg-[#3d5bd9] active:translate-y-px xl:hidden"
+            className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))] right-[max(1rem,env(safe-area-inset-right,0px))] z-30 flex items-center gap-2 rounded-full bg-accent p-3 text-sm font-medium text-accent-foreground shadow-lg transition hover:opacity-90 active:translate-y-px xl:hidden"
             onClick={() => setDrawerOpen(true)}
           >
             <ListBulletsIcon className="h-4 w-4" weight="bold" />

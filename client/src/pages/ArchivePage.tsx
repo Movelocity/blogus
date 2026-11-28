@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
-import type { BlogPost } from "@blogus/shared";
-import { listPosts } from "../lib/api";
+import type { BlogPostSummary } from "@blogus/shared";
+import { listPostSummaries } from "../lib/api";
 import {
-  estimateReadingMinutes,
   formatPostDate,
   formatPostMonth,
   getPostDate,
@@ -12,13 +11,14 @@ import {
 import { SectionHeader } from "../components/shared/SectionHeader";
 
 export function ArchivePage() {
-  const [posts, setPosts] = useState<BlogPost[]>([]);
+  const [posts, setPosts] = useState<BlogPostSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     setLoading(true);
-    listPosts({ visibility: "published" })
+    // 列表只需要摘要字段，不下载每篇文章的正文
+    listPostSummaries({ visibility: "published" })
       .then((result) => {
         setPosts(sortPostsByPublishedDate(result.posts));
         setError(null);
@@ -61,8 +61,6 @@ export function ArchivePage() {
                       <article key={post.id} className="hover-lift grid gap-3 border border-foreground/5 bg-card-2 p-6 transition-all duration-300 rounded-lg">
                         <div className="flex flex-wrap items-center gap-3 font-mono text-xs text-muted-foreground">
                           <time dateTime={getPostDate(post)}>{formatPostDate(getPostDate(post))}</time>
-                          <span className="h-px w-4 bg-foreground/20" />
-                          <span>{estimateReadingMinutes(post.content)} 分钟阅读</span>
                         </div>
                         <h3 className="m-0 break-words font-display text-2xl leading-snug tracking-tight text-foreground">
                           <Link
@@ -96,8 +94,8 @@ export function ArchivePage() {
   );
 }
 
-function groupPostsByMonth(posts: BlogPost[]) {
-  const groups = new Map<string, BlogPost[]>();
+function groupPostsByMonth(posts: BlogPostSummary[]) {
+  const groups = new Map<string, BlogPostSummary[]>();
 
   for (const post of posts) {
     const month = formatPostMonth(getPostDate(post));

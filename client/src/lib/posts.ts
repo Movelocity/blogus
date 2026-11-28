@@ -53,7 +53,7 @@ export function getPostSummary(post: BlogPost, maxLength = 120) {
   return source.length > maxLength ? `${source.slice(0, maxLength)}...` : source;
 }
 
-export function sortPostsByPublishedDate(posts: BlogPost[]) {
+export function sortPostsByPublishedDate<T extends Pick<BlogPost, "publishedAt" | "createdAt">>(posts: T[]): T[] {
   return [...posts].sort((left, right) => new Date(getPostDate(right)).getTime() - new Date(getPostDate(left)).getTime());
 }
 

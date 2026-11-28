@@ -13,11 +13,11 @@
   --card-foreground: oklch(0.18 0.01 260);
   --card-2: #fff;
   --bg-codeblock: #F5F6F7;
-  --primary: oklch(0.34 0.035 28);
+  --primary: #d7272d;
   --primary-foreground: oklch(0.99 0.002 90);
   --secondary: #a1a1a1;
   --secondary-foreground: oklch(0.18 0.01 260);
-  --muted: #dfdfdf;
+  --muted: #f2f2f2;
   --muted-foreground: oklch(0.48 0.015 90);
   --trinary: #f5f5f5;
   --trinary-foreground: black;
@@ -37,38 +37,6 @@
 }
 
 /* 深色主题 - 系统偏好回退 */
-@media (prefers-color-scheme: dark) {
-  :root:not(.light):not(.dark) {
-    --bg-primary: #0b0d10;
-    --background: #0b0d10;
-    --foreground: rgb(226, 226, 230);
-    --card: oklch(0.18 0.008 255);
-    --card-foreground: rgb(226, 226, 230);
-    --card-2: #26303d;
-    --bg-codeblock: #2f2f2f;
-    --primary: rgb(226, 226, 230);
-    --primary-foreground: rgb(31, 31, 34);
-    --secondary: #6A7282;
-    --secondary-foreground: rgb(226, 226, 230);
-    --trinary: #3A3F4B;
-    --trinary-foreground: rgb(226, 226, 230);
-    --muted: #3A3F4B;
-    --muted-foreground: rgb(5, 5, 7);
-    --accent: oklch(61.867% 0.16443 256.261);
-    --accent-foreground: rgb(226, 226, 230);
-    --destructive: oklch(0.577 0.245 27.325);
-    --destructive-foreground: oklch(0.15 0.01 260);
-    --border: oklch(0.28 0.008 255);
-    --border-2: #3B4044;
-    --input: oklch(0.22 0.008 255);
-    --ring: oklch(0.62 0.2 28);
-    /* 侧边栏：比正文背景略亮，区分区域 */
-    --sidebar: rgb(40, 40, 44);
-    --note-accent: #7cf2b0;
-    --note-accent-ink: #04140b;
-  }
-}
-
 /* 显式浅色主题 - 覆盖系统深色偏好 */
 .light:root {
   --bg-primary: #f6f5f0;
@@ -169,13 +137,6 @@
 :root {
   --site-grid: rgba(22, 25, 30, 0.045);
   --site-glow: rgba(11, 122, 85, 0.12);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not(.light):not(.dark) {
-    --site-grid: rgba(255, 255, 255, 0.035);
-    --site-glow: rgba(124, 242, 176, 0.12);
-  }
 }
 
 .light:root {
@@ -410,95 +371,9 @@
 }
 
 /* GitHub dark — system preference when no explicit theme class */
-@media (prefers-color-scheme: dark) {
-  :root:not(.light):not(.dark) .markdown-content .hljs {
-    color: #c9d1d9;
-    background: transparent;
-  }
-  :root:not(.light):not(.dark) .markdown-content .hljs-doctag,
-  :root:not(.light):not(.dark) .markdown-content .hljs-keyword,
-  :root:not(.light):not(.dark) .markdown-content .hljs-meta .hljs-keyword,
-  :root:not(.light):not(.dark) .markdown-content .hljs-template-tag,
-  :root:not(.light):not(.dark) .markdown-content .hljs-template-variable,
-  :root:not(.light):not(.dark) .markdown-content .hljs-type,
-  :root:not(.light):not(.dark) .markdown-content .hljs-variable.language_ {
-    color: #ff7b72;
-  }
-  :root:not(.light):not(.dark) .markdown-content .hljs-title,
-  :root:not(.light):not(.dark) .markdown-content .hljs-title.class_,
-  :root:not(.light):not(.dark) .markdown-content .hljs-title.class_.inherited__,
-  :root:not(.light):not(.dark) .markdown-content .hljs-title.function_ {
-    color: #d2a8ff;
-  }
-  :root:not(.light):not(.dark) .markdown-content .hljs-attr,
-  :root:not(.light):not(.dark) .markdown-content .hljs-attribute,
-  :root:not(.light):not(.dark) .markdown-content .hljs-literal,
-  :root:not(.light):not(.dark) .markdown-content .hljs-meta,
-  :root:not(.light):not(.dark) .markdown-content .hljs-number,
-  :root:not(.light):not(.dark) .markdown-content .hljs-operator,
-  :root:not(.light):not(.dark) .markdown-content .hljs-selector-attr,
-  :root:not(.light):not(.dark) .markdown-content .hljs-selector-class,
-  :root:not(.light):not(.dark) .markdown-content .hljs-selector-id,
-  :root:not(.light):not(.dark) .markdown-content .hljs-variable {
-    color: #79c0ff;
-  }
-  :root:not(.light):not(.dark) .markdown-content .hljs-meta .hljs-string,
-  :root:not(.light):not(.dark) .markdown-content .hljs-regexp,
-  :root:not(.light):not(.dark) .markdown-content .hljs-string {
-    color: #a5d6ff;
-  }
-  :root:not(.light):not(.dark) .markdown-content .hljs-built_in,
-  :root:not(.light):not(.dark) .markdown-content .hljs-symbol {
-    color: #ffa657;
-  }
-  :root:not(.light):not(.dark) .markdown-content .hljs-code,
-  :root:not(.light):not(.dark) .markdown-content .hljs-comment,
-  :root:not(.light):not(.dark) .markdown-content .hljs-formula {
-    color: #8b949e;
-  }
-  :root:not(.light):not(.dark) .markdown-content .hljs-name,
-  :root:not(.light):not(.dark) .markdown-content .hljs-quote,
-  :root:not(.light):not(.dark) .markdown-content .hljs-selector-pseudo,
-  :root:not(.light):not(.dark) .markdown-content .hljs-selector-tag {
-    color: #7ee787;
-  }
-  :root:not(.light):not(.dark) .markdown-content .hljs-subst {
-    color: #c9d1d9;
-  }
-  :root:not(.light):not(.dark) .markdown-content .hljs-section {
-    color: #1f6feb;
-    font-weight: 700;
-  }
-  :root:not(.light):not(.dark) .markdown-content .hljs-bullet {
-    color: #f2cc60;
-  }
-  :root:not(.light):not(.dark) .markdown-content .hljs-emphasis {
-    color: #c9d1d9;
-    font-style: italic;
-  }
-  :root:not(.light):not(.dark) .markdown-content .hljs-strong {
-    color: #c9d1d9;
-    font-weight: 700;
-  }
-  :root:not(.light):not(.dark) .markdown-content .hljs-addition {
-    color: #aff5b4;
-    background-color: #033a16;
-  }
-  :root:not(.light):not(.dark) .markdown-content .hljs-deletion {
-    color: #ffdcd7;
-    background-color: #67060c;
-  }
-}
-
 .markdown-content {
   --markdown-text: var(--foreground);
   color: var(--markdown-text);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not(.light):not(.dark) .markdown-content {
-    --markdown-text: rgb(255, 255, 255);
-  }
 }
 
 .dark:root .markdown-content {
@@ -535,23 +410,12 @@
   }
 }
 
-.dark:root .markdown-content--article,
-:root:not(.light):not(.dark) .markdown-content--article {
+.dark:root .markdown-content--article {
   --article-link: #33acff;
   --article-image-border: hsla(0, 0%, 100%, 0.051);
   --article-code-bg: #28282a;
   --article-pre-border: #39393c;
   --article-quote-bar: #5e5e61;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not(.light):not(.dark) .markdown-content--article {
-    --article-link: #33acff;
-    --article-image-border: hsla(0, 0%, 100%, 0.051);
-    --article-code-bg: #28282a;
-    --article-pre-border: #39393c;
-    --article-quote-bar: #5e5e61;
-  }
 }
 
 .markdown-content--article > * {
@@ -864,16 +728,6 @@
 
   .dark .note-card textarea {
     color: #dde1e4;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    :root:not(.light):not(.dark) .note-card {
-      color: #dde1e4;
-    }
-
-    :root:not(.light):not(.dark) .note-card textarea {
-      color: #dde1e4;
-    }
   }
 
   /* range：浅色轨道 + 主题色的 muted 滑块，避免 accent-foreground 在浅色模式变成纯黑 */

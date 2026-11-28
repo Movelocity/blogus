@@ -1,8 +1,8 @@
 import { Link, useParams } from "react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { BlogPost } from "@blogus/shared";
 import { getPostBySlug } from "../lib/api";
-import { getHeadings, MarkdownView, preloadMathRendering } from "../lib/markdown";
+import { analyzeMarkdown, MarkdownView, preloadKaTeX } from "../lib/markdown";
 import { estimateReadingMinutes, formatPostDate, getPostShareUrl } from "../lib/posts";
 import { copyText } from "../lib/clipboard";
 import { CopyIcon, ShareNetworkIcon } from "@phosphor-icons/react";
@@ -31,7 +31,6 @@ export function PostPage() {
     setLoading(true);
     getPostBySlug(slug)
       .then((result) => {
-        preloadMathRendering(result.post.content);
         setPost(result.post);
         setError(null);
       })
@@ -41,12 +40,16 @@ export function PostPage() {
       .finally(() => setLoading(false));
   }, [slug]);
 
+  // 正文只解析一次：标题大纲 + 是否含公式
+  const analysis = useMemo(() => (post ? analyzeMarkdown(post.content) : null), [post]);
+  const readingMinutes = useMemo(() => (post ? estimateReadingMinutes(post.content) : 0), [post]);
+
   useEffect(() => {
-    if (!post) return;
-    const headings = getHeadings(post.content);
-    setHeadings(headings);
+    if (!analysis) return;
+    setHeadings(analysis.headings);
+    if (analysis.hasMath) preloadKaTeX();
     return () => setHeadings([]);
-  }, [post, setHeadings]);
+  }, [analysis, setHeadings]);
 
   const handleCopyMarkdown = async () => {
     if (!post) return;
@@ -80,8 +83,6 @@ export function PostPage() {
       </section>
     );
   }
-
-  const readingMinutes = estimateReadingMinutes(post.content);
 
   return (
     <article className="mx-auto w-full min-w-0 max-w-[728px] px-6">

@@ -21,7 +21,12 @@
                 : "light";
           document.documentElement.classList.toggle("dark", theme === "dark");
           document.documentElement.classList.toggle("light", theme === "light");
-        } catch (e) {}
+        } catch (e) {
+          // localStorage 不可用时，仍按系统偏好设置类，保证主题变量始终有明确来源
+          var fallback = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+          document.documentElement.classList.toggle("dark", fallback === "dark");
+          document.documentElement.classList.toggle("light", fallback === "light");
+        }
       })();
     </script>
   </head>

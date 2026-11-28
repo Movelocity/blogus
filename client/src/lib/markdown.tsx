@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { CopyIcon, ListDashesIcon } from "@phosphor-icons/react";
 import hljs from "highlight.js/lib/common";
 import { copyText } from "./clipboard";
@@ -305,18 +305,24 @@ function parseMarkdown(source: string, options: { breaks?: boolean } = {}) {
 }
 
 /** 在文章数据到达后立即请求公式资源，与文章页首次渲染并行。 */
-export function preloadMathRendering(source: string): void {
-  if (parseMarkdown(source).some(blockContainsMath)) {
-    void loadKaTeX().catch(() => {
-      // 实际渲染仍会保留 TeX 源文本，预加载失败无需阻断文章展示。
-    });
-  }
+/** 提前加载 KaTeX（仅当正文含公式时调用）；失败时实际渲染会保留 TeX 源文本，无需处理。 */
+export function preloadKaTeX(): void {
+  void loadKaTeX().catch(() => {});
 }
 
 export interface HeadingItem {
   level: 1 | 2 | 3;
   text: string;
   slug: string;
+}
+
+/** 单次解析同时得到标题大纲与是否含公式，供页面复用，避免对同一正文重复解析。 */
+export function analyzeMarkdown(source: string): { headings: HeadingItem[]; hasMath: boolean } {
+  const blocks = parseMarkdown(source);
+  const headings = blocks
+    .filter((b): b is typeof b & { type: "heading" } => b.type === "heading")
+    .map((b) => ({ level: b.level, text: b.text, slug: slugify(b.text) }));
+  return { headings, hasMath: blocks.some(blockContainsMath) };
 }
 
 export function getHeadings(source: string): HeadingItem[] {
@@ -559,11 +565,12 @@ export function MarkdownView({
   /** 正文 Markdown 图片索引起始值（例如封面占 0 时传 1） */
   galleryImageStartIndex?: number;
 }) {
-  const blocks = parseMarkdown(content, { breaks });
+  // 父组件因 toast、弹层等无关状态重渲染时，不重复解析整篇正文。
+  const blocks = useMemo(() => parseMarkdown(content, { breaks }), [content, breaks]);
   const gallery: GalleryInlineConfig | undefined = onGalleryImageOpen
     ? { nextIndex: { value: galleryImageStartIndex }, onOpen: onGalleryImageOpen }
     : undefined;
-  const hasMath = blocks.some(blockContainsMath);
+  const hasMath = useMemo(() => blocks.some(blockContainsMath), [blocks]);
   const [katex, setKatex] = useState<KaTeX | null>(null);
 
   useEffect(() => {
