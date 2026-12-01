@@ -5,6 +5,7 @@ import { useTheme } from "../hooks/useTheme";
 import { siteConfig } from "../config/site";
 
 const navLinks = [
+  { name: "知识库", to: "/spaces" },
   { name: "文章", to: "/posts" },
   { name: "时间线", to: "/timeline" },
   { name: "笔记", to: "/notes" },

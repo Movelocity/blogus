@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { MagnifyingGlassIcon, XIcon } from "@phosphor-icons/react";
-import type { BlogPostSummary } from "@blogus/shared";
-import { listPostSummaries } from "../lib/api";
+import type { PublicDocumentSummary } from "@blogus/shared";
+import { buildSpaceDocHref, listPublicDocuments } from "../lib/spaces-api";
 import { formatPostPageTitle } from "../lib/documentTitle";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { getPostDate, sortPostsByPublishedDate } from "../lib/posts";
@@ -12,7 +12,7 @@ interface ArchiveMonthGroup {
   year: string;
   monthLabel: string;
   posts: Array<{
-    post: BlogPostSummary;
+    post: PublicDocumentSummary;
     rawDate: string;
     dayLabel: string;
   }>;
@@ -21,7 +21,7 @@ interface ArchiveMonthGroup {
 export function ArchivePage() {
   useDocumentTitle(formatPostPageTitle("文章"));
 
-  const [posts, setPosts] = useState<BlogPostSummary[]>([]);
+  const [posts, setPosts] = useState<PublicDocumentSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
@@ -29,10 +29,10 @@ export function ArchivePage() {
 
   useEffect(() => {
     setLoading(true);
-    // 列表只需要摘要字段，不下载每篇文章的正文
-    listPostSummaries({ visibility: "published" })
+    // 聚合所有公开空间的已发布文档摘要
+    listPublicDocuments()
       .then((result) => {
-        setPosts(sortPostsByPublishedDate(result.posts));
+        setPosts(sortPostsByPublishedDate(result.documents));
         setError(null);
       })
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "加载失败"))
@@ -258,7 +258,7 @@ export function ArchivePage() {
                   return (
                     <Link
                       key={post.id}
-                      to={`/posts/${post.slug}`}
+                      to={buildSpaceDocHref(post.path, post.spaceSlug)}
                       className="group relative grid gap-1.5 py-5 text-left no-underline transition-colors sm:grid-cols-[4.25rem_1fr_auto] sm:items-baseline sm:gap-6 before:pointer-events-none before:absolute before:-inset-x-3 before:inset-y-0 before:rounded-sm before:bg-foreground/[0.022] before:opacity-0 before:transition-opacity hover:before:opacity-100 focus-visible:outline-none focus-visible:before:opacity-100 dark:before:bg-foreground/[0.03]"
                     >
                       <time
@@ -269,9 +269,16 @@ export function ArchivePage() {
                       </time>
 
                       <div className="relative min-w-0">
-                        <h3 className="m-0 break-words text-[17.5px] font-normal leading-[1.45] tracking-[-0.01em] text-foreground transition-transform duration-300 sm:group-hover:translate-x-0.5 md:text-[19.5px]">
-                          {post.title}
-                        </h3>
+                        <div className="flex flex-wrap items-baseline gap-2.5">
+                          <h3 className="m-0 break-words text-[17.5px] font-normal leading-[1.45] tracking-[-0.01em] text-foreground transition-transform duration-300 sm:group-hover:translate-x-0.5 md:text-[19.5px]">
+                            {post.title}
+                          </h3>
+                          {post.spaceName ? (
+                            <span className="rounded-full border border-border/80 px-2 py-0.5 font-mono text-[10.5px] text-dim-foreground">
+                              {post.spaceName}
+                            </span>
+                          ) : null}
+                        </div>
 
                         {excerpt ? (
                           <p className="m-0 mt-1.5 line-clamp-2 max-w-[62ch] text-[13.5px] leading-[1.78] text-muted-foreground">
@@ -311,7 +318,7 @@ export function ArchivePage() {
   );
 }
 
-function groupPostsByMonth(posts: BlogPostSummary[]): ArchiveMonthGroup[] {
+function groupPostsByMonth(posts: PublicDocumentSummary[]): ArchiveMonthGroup[] {
   const groups = new Map<string, ArchiveMonthGroup>();
 
   for (const post of posts) {

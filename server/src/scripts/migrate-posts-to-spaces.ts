@@ -4,6 +4,7 @@ import postgres from "postgres";
 import { config } from "../config.js";
 import * as schema from "../db/schema.js";
 import { documentDateEvents, documents, folders, posts, spaceNodes, spaces, users } from "../db/schema.js";
+import { ensureDatabaseSchema } from "../plugins/db.js";
 import { normalizeNodeName } from "../repositories/space-nodes.js";
 
 const dryRun = process.argv.includes("--dry-run");
@@ -41,6 +42,8 @@ async function main() {
     if (dryRun) {
       return;
     }
+
+    await ensureDatabaseSchema(client);
 
     // 1. Ensure default public space exists
     let [space] = await db.select().from(spaces).where(eq(spaces.slug, targetSlug)).limit(1);

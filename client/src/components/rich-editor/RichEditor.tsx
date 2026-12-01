@@ -100,6 +100,8 @@ export function RichEditor({
   initialFingerprint,
   scrollRef,
   chromeHidden = false,
+  embedded = false,
+  disableLocalAutoSave = false,
   className = "",
 }: {
   initialEditorState?: SerializedEditorState;
@@ -116,6 +118,8 @@ export function RichEditor({
   initialFingerprint: string;
   scrollRef?: (el: HTMLDivElement | null) => void;
   chromeHidden?: boolean;
+  embedded?: boolean;
+  disableLocalAutoSave?: boolean;
   className?: string;
 }) {
   const initialConfig = useMemo(
@@ -157,7 +161,7 @@ export function RichEditor({
           <div
             ref={scrollRef}
             className="min-h-0 flex-1 overflow-y-auto"
-            style={{ paddingTop: editorScrollInset }}
+            style={embedded ? undefined : { paddingTop: editorScrollInset }}
           >
             <div className="re-editor-root mx-auto max-w-3xl px-4 py-6 md:px-8">
               <EditorContent />
@@ -175,12 +179,14 @@ export function RichEditor({
         <FileDropPlugin />
         <FloatingMenuPlugin />
         <SlashMenuPlugin onLinkCard={handleLinkCard} />
-        <AutoSavePlugin
-          title={title}
-          assets={assets}
-          initialFingerprint={initialFingerprint}
-          onSaveStatus={setSaveStatus}
-        />
+        {!disableLocalAutoSave && (
+          <AutoSavePlugin
+            title={title}
+            assets={assets}
+            initialFingerprint={initialFingerprint}
+            onSaveStatus={setSaveStatus}
+          />
+        )}
       </LexicalComposer>
     </RichEditorContext.Provider>
   );

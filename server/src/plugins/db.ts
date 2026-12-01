@@ -4,7 +4,7 @@ import postgres from "postgres";
 import { config } from "../config.js";
 import * as schema from "../db/schema.js";
 
-async function ensureDatabaseSchema(client: postgres.Sql) {
+export async function ensureDatabaseSchema(client: postgres.Sql) {
   await client`CREATE EXTENSION IF NOT EXISTS pgcrypto`;
   await client`
     CREATE TABLE IF NOT EXISTS users (

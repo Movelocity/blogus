@@ -1,9 +1,7 @@
 import { StrictMode, Suspense, lazy, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router";
+import { BrowserRouter, Route, Routes } from "react-router";
 import { BlogLayout } from "./components/layouts/BlogLayout";
-import { PostLayout } from "./components/layouts/PostLayout";
-import { WikiDocLayout } from "./components/layouts/WikiDocLayout";
 import { ScrollToTop } from "./components/ScrollToTop";
 import { SessionWatcher } from "./components/SessionWatcher";
 import { useTheme } from "./hooks/useTheme";
@@ -12,6 +10,12 @@ import "./tailwind.css";
 // 把每个页面拆成独立 chunk，访问时才下载。
 const LandingPage = lazy(() =>
   import("./pages/LandingPage").then((m) => ({ default: m.LandingPage })),
+);
+const SpacesPage = lazy(() =>
+  import("./pages/SpacesPage").then((m) => ({ default: m.SpacesPage })),
+);
+const SpaceWorkspacePage = lazy(() =>
+  import("./pages/SpaceWorkspacePage").then((m) => ({ default: m.SpaceWorkspacePage })),
 );
 const ArchivePage = lazy(() =>
   import("./pages/ArchivePage").then((m) => ({ default: m.ArchivePage })),
@@ -25,9 +29,6 @@ const NotesPage = lazy(() =>
 const LoginPage = lazy(() =>
   import("./pages/LoginPage").then((m) => ({ default: m.LoginPage })),
 );
-const PostPage = lazy(() =>
-  import("./pages/PostPage").then((m) => ({ default: m.PostPage })),
-);
 const AdminPage = lazy(() =>
   import("./pages/AdminPage").then((m) => ({ default: m.AdminPage })),
 );
@@ -40,20 +41,9 @@ const TextCardsPage = lazy(() =>
 const RichEditorPage = lazy(() =>
   import("./pages/RichEditorPage").then((m) => ({ default: m.RichEditorPage })),
 );
-const WikiDocPostPage = lazy(() =>
-  import("./pages/WikiDocPostPage").then((m) => ({ default: m.WikiDocPostPage })),
-);
 const CliAuthPage = lazy(() =>
   import("./pages/CliAuthPage").then((m) => ({ default: m.CliAuthPage })),
 );
-
-function LegacyLayoutTestRedirect() {
-  const { slug } = useParams();
-  if (!slug) {
-    return <Navigate replace to="/" />;
-  }
-  return <Navigate replace to={`/posts/${slug}`} />;
-}
 
 // 延迟显示加载提示：chunk 在 250ms 内就绪则不显示任何 fallback，
 // 避免「加载中」一闪而过造成的视觉跳动（本地开发按需编译时尤其明显）。
@@ -92,18 +82,14 @@ function App() {
         <Routes>
           <Route element={<LandingPage />} path="/" />
           <Route element={<BlogLayout />}>
+            <Route element={<SpacesPage />} path="/spaces" />
             <Route element={<ArchivePage />} path="/posts" />
             <Route element={<CalendarPage />} path="/timeline" />
             <Route element={<NotesPage />} path="/notes" />
             <Route element={<LoginPage />} path="/login" />
           </Route>
-          <Route element={<WikiDocLayout />}>
-            <Route element={<WikiDocPostPage />} path="/posts/:slug" />
-          </Route>
-          <Route element={<PostLayout />}>
-            <Route element={<PostPage />} path="/legacy/posts/:slug" />
-          </Route>
-          <Route element={<LegacyLayoutTestRedirect />} path="/layout-test/:slug" />
+          <Route element={<SpaceWorkspacePage />} path="/spaces/:spaceSlug" />
+          <Route element={<SpaceWorkspacePage />} path="/spaces/:spaceSlug/*" />
           <Route element={<AdminPage />} path="/admin" />
           <Route element={<ImageEditorPage />} path="/tools/image-editor" />
           <Route element={<TextCardsPage />} path="/tools/text-cards" />

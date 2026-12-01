@@ -3,8 +3,8 @@ import { Link, useSearchParams } from "react-router";
 import { ArrowLeft, ArrowRight, ArrowUpRight, X } from "@phosphor-icons/react";
 import type { CalendarDay } from "../lib/calendar";
 import { formatDateKey, generateMonthGrid } from "../lib/calendar";
-import type { CalendarPostSummary } from "../lib/api";
-import { getCalendarPosts } from "../lib/api";
+import type { DocumentCalendarSummary } from "@blogus/shared";
+import { buildSpaceDocHref, getPublicCalendar } from "../lib/spaces-api";
 
 const weekDays = ["日", "一", "二", "三", "四", "五", "六"];
 
@@ -21,7 +21,7 @@ function parseMonthParams(yearParam: string | null, monthParam: string | null): 
 }
 
 interface MonthIndex {
-  index: Record<string, CalendarPostSummary[]>;
+  index: Record<string, DocumentCalendarSummary[]>;
 }
 
 /* ─────────────────── 主页面 ─────────────────── */
@@ -70,7 +70,7 @@ export function CalendarPage() {
   useEffect(() => {
     setLoading(true);
     setError(null);
-    getCalendarPosts(year, month)
+    getPublicCalendar(year, month)
       .then((data) => {
         setMonthData(data);
         setError(null);
@@ -270,7 +270,7 @@ export function CalendarPage() {
 
 interface CalendarCellProps {
   day: CalendarDay;
-  posts: CalendarPostSummary[];
+  posts: DocumentCalendarSummary[];
   isSelected: boolean;
   onSelect: () => void;
 }
@@ -379,7 +379,7 @@ function CalendarCell({ day, posts, isSelected, onSelect }: CalendarCellProps) {
 
 interface DateDetailPanelProps {
   day: CalendarDay;
-  posts: CalendarPostSummary[];
+  posts: DocumentCalendarSummary[];
   onClose: () => void;
 }
 
@@ -481,7 +481,7 @@ function DateDetailPanel({ day, posts, onClose }: DateDetailPanelProps) {
               {posts.map((post, i) => (
                 <li key={post.id}>
                   <Link
-                    to={`/posts/${post.slug}`}
+                    to={buildSpaceDocHref(post.nodePath, post.spaceSlug)}
                     rel="noreferrer"
                     className="group flex items-baseline gap-3 py-3"
                     onClick={onClose}
