@@ -15,8 +15,8 @@ interface LegacyFolderRow {
   id: string;
   user_id: string;
   name: string;
-  created_at: Date;
-  updated_at: Date;
+  created_at: Date | string;
+  updated_at: Date | string;
 }
 
 interface LegacyPostRow {
@@ -29,9 +29,18 @@ interface LegacyPostRow {
   tags: string[] | null;
   folder_id: string | null;
   status: string;
-  created_at: Date;
-  updated_at: Date;
-  published_at: Date | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+  published_at: Date | string | null;
+}
+
+function toDate(value: Date | string): Date {
+  return value instanceof Date ? value : new Date(value);
+}
+
+function toNullableDate(value: Date | string | null | undefined): Date | null {
+  if (!value) return null;
+  return toDate(value);
 }
 
 async function tableExists(client: postgres.Sql, tableName: string): Promise<boolean> {
@@ -159,8 +168,8 @@ async function main() {
           title: folder.name,
           position: folderPos,
           createdBy: folder.user_id,
-          createdAt: folder.created_at,
-          updatedAt: folder.updated_at
+          createdAt: toDate(folder.created_at),
+          updatedAt: toDate(folder.updated_at)
         })
         .onConflictDoNothing();
       folderPos += 1000;
@@ -178,6 +187,9 @@ async function main() {
 
       const parentId = post.folder_id ?? null;
       const nodeName = claimUniqueName(parentId, post.slug || post.title);
+      const createdAt = toDate(post.created_at);
+      const updatedAt = toDate(post.updated_at);
+      const publishedAt = toNullableDate(post.published_at);
 
       await db.transaction(async (tx) => {
         await tx
@@ -194,9 +206,9 @@ async function main() {
             tags: post.tags,
             status: post.status,
             viewCount: 0,
-            publishedAt: post.published_at,
-            createdAt: post.created_at,
-            updatedAt: post.updated_at
+            publishedAt,
+            createdAt,
+            updatedAt
           })
           .onConflictDoNothing();
 
@@ -211,13 +223,13 @@ async function main() {
             position: docPos,
             docId: post.id,
             createdBy: owner.id,
-            createdAt: post.created_at,
-            updatedAt: post.updated_at
+            createdAt,
+            updatedAt
           })
           .onConflictDoNothing();
 
         if (post.status === "published") {
-          const eventAt = post.published_at ?? post.created_at;
+          const eventAt = publishedAt ?? createdAt;
           await tx
             .insert(documentDateEvents)
             .values({
