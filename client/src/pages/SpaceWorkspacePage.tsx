@@ -2,19 +2,23 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link, useNavigate, useParams } from "react-router";
 import {
   ArrowLeftIcon,
+  ArrowsLeftRightIcon,
   CaretDownIcon,
   CaretRightIcon,
   CopyIcon,
   DotsThreeIcon,
   DownloadSimpleIcon,
   EyeIcon,
+  EyeSlashIcon,
   FileIcon,
   FileTextIcon,
   FloppyDiskIcon,
   FolderIcon,
   FolderPlusIcon,
+  GlobeHemisphereWestIcon,
   ImageIcon,
   ListIcon,
+  LockSimpleIcon,
   NotePencilIcon,
   PencilSimpleIcon,
   PlusIcon,
@@ -37,6 +41,7 @@ import {
   createSpaceNode,
   deleteSpaceNode,
   getSpaceTree,
+  listSpaces,
   resolveSpacePath,
   tryWhoami,
   updateDocument,
@@ -54,6 +59,7 @@ import { createEmptyEditorState } from "../features/rich-editor/storage";
 import { lexicalStateToMarkdown, markdownToLexicalState } from "../features/rich-editor/lexicalMarkdown";
 import { insertLinkCardAtCursor } from "../components/rich-editor/insertBlocks";
 import { LinkCardDialog } from "../components/rich-editor/LinkCardDialog";
+import { AssetPreview } from "../components/spaces/AssetPreview";
 import type { SaveStatus } from "../components/rich-editor/context";
 
 const LazyRichEditor = lazy(() =>
@@ -68,6 +74,35 @@ function formatBytes(bytes?: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+interface ContainerOption {
+  id: string;
+  title: string;
+  kind: SpaceNode["kind"];
+  icon?: string;
+  path: string;
+  depth: number;
+}
+
+function flattenContainerNodes(items: SpaceNodeTreeItem[], depth = 0): ContainerOption[] {
+  const out: ContainerOption[] = [];
+  for (const item of items) {
+    if (item.kind !== "asset") {
+      out.push({
+        id: item.id,
+        title: item.title,
+        kind: item.kind,
+        icon: item.icon,
+        path: item.path,
+        depth
+      });
+      if (item.children.length > 0) {
+        out.push(...flattenContainerNodes(item.children, depth + 1));
+      }
+    }
+  }
+  return out;
 }
 
 function NodeIcon({ node }: { node: Pick<SpaceNode, "kind" | "assetMimeType" | "icon"> }) {
@@ -231,10 +266,18 @@ export function SpaceWorkspacePage() {
   } | null>(null);
   const [actionDialog, setActionDialog] = useState<{
     node: SpaceNodeTreeItem;
-    mode: "menu" | "rename";
+    mode: "menu" | "rename" | "move";
     renameValue: string;
     submitting?: boolean;
   } | null>(null);
+
+  // 跨空间迁移弹窗状态
+  const [moveSpaces, setMoveSpaces] = useState<Space[]>([]);
+  const [moveLoadingSpaces, setMoveLoadingSpaces] = useState(false);
+  const [moveTargetSpaceId, setMoveTargetSpaceId] = useState<string>("");
+  const [moveTargetTree, setMoveTargetTree] = useState<SpaceNodeTreeItem[]>([]);
+  const [moveLoadingTree, setMoveLoadingTree] = useState(false);
+  const [moveTargetParentId, setMoveTargetParentId] = useState<string | null>(null);
 
   const closeMobileSidebar = useCallback(() => {
     if (typeof window !== "undefined" && window.innerWidth < 768) {
@@ -245,6 +288,9 @@ export function SpaceWorkspacePage() {
   // 文档编辑态
   const [editing, setEditing] = useState(false);
   const [editorMode, setEditorMode] = useState<DocumentContentFormat>("markdown");
+  const [mdPreviewOpen, setMdPreviewOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true
+  );
   const [draftTitle, setDraftTitle] = useState("");
   const [draftContent, setDraftContent] = useState("");
   const [draftExcerpt, setDraftExcerpt] = useState("");
@@ -544,6 +590,94 @@ export function SpaceWorkspacePage() {
     }
   };
 
+  const loadMoveTargetTree = useCallback(
+    async (targetSpace: Space) => {
+      setMoveLoadingTree(true);
+      setMoveTargetTree([]);
+      setMoveTargetParentId(null);
+      try {
+        const res = await getSpaceTree(targetSpace.slug);
+        setMoveTargetTree(res.tree);
+      } catch (cause) {
+        notify(cause instanceof Error ? cause.message : "加载目标空间目录失败", "error");
+      } finally {
+        setMoveLoadingTree(false);
+      }
+    },
+    [notify]
+  );
+
+  const openMoveMode = async () => {
+    if (!space || !user) return;
+    setActionDialog((prev) => (prev ? { ...prev, mode: "move" } : null));
+    setMoveLoadingSpaces(true);
+    setMoveSpaces([]);
+    setMoveTargetSpaceId("");
+    setMoveTargetTree([]);
+    setMoveTargetParentId(null);
+
+    try {
+      const res = await listSpaces();
+      const candidates = res.spaces.filter(
+        (s) => s.id !== space.id && (user.role === "admin" || s.ownerId === user.id)
+      );
+      setMoveSpaces(candidates);
+      if (candidates.length > 0) {
+        setMoveTargetSpaceId(candidates[0].id);
+        void loadMoveTargetTree(candidates[0]);
+      }
+    } catch (cause) {
+      notify(cause instanceof Error ? cause.message : "加载空间列表失败", "error");
+    } finally {
+      setMoveLoadingSpaces(false);
+    }
+  };
+
+  const handleSelectMoveSpace = (spaceId: string) => {
+    setMoveTargetSpaceId(spaceId);
+    const target = moveSpaces.find((s) => s.id === spaceId);
+    if (target) {
+      void loadMoveTargetTree(target);
+    }
+  };
+
+  const handleSubmitMove = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!actionDialog || !moveTargetSpaceId) return;
+    const targetSpace = moveSpaces.find((s) => s.id === moveTargetSpaceId);
+    if (!targetSpace) return;
+
+    const targetNode = actionDialog.node;
+    setActionDialog((prev) => (prev ? { ...prev, submitting: true } : null));
+    try {
+      const res = await updateSpaceNode(targetNode.id, {
+        spaceId: targetSpace.id,
+        parentId: moveTargetParentId
+      });
+      setActionDialog(null);
+      notify(`已将「${targetNode.title}」迁移至「${targetSpace.name}」`, "success");
+
+      const isViewingMovedSubtree =
+        currentPath === targetNode.path || currentPath.startsWith(`${targetNode.path}/`);
+
+      if (isViewingMovedSubtree) {
+        const containers = flattenContainerNodes(moveTargetTree);
+        const parentContainer = moveTargetParentId
+          ? containers.find((c) => c.id === moveTargetParentId)
+          : null;
+        const basePath = parentContainer ? parentContainer.path : `/${targetSpace.slug}`;
+        const nextPath = `${basePath}/${res.node.name}`;
+        closeMobileSidebar();
+        navigate(buildSpaceDocHref(nextPath));
+      } else {
+        await loadWorkspace();
+      }
+    } catch (cause) {
+      setActionDialog((prev) => (prev ? { ...prev, submitting: false } : null));
+      notify(cause instanceof Error ? cause.message : "迁移失败", "error");
+    }
+  };
+
   const handleDeleteNode = async (target: SpaceNodeTreeItem) => {
     const hasKids = target.children.length > 0;
     const msg = hasKids
@@ -815,12 +949,31 @@ export function SpaceWorkspacePage() {
                   </button>
                 </div>
 
+                {editorMode === "markdown" && (
+                  <button
+                    type="button"
+                    onClick={() => setMdPreviewOpen((v) => !v)}
+                    title={mdPreviewOpen ? "收起右侧预览" : "展开右侧预览"}
+                    className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs transition ${
+                      mdPreviewOpen
+                        ? "border-accent/50 bg-accent/10 text-foreground"
+                        : "border-border text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {mdPreviewOpen ? (
+                      <EyeSlashIcon className="h-3.5 w-3.5" />
+                    ) : (
+                      <EyeIcon className="h-3.5 w-3.5" />
+                    )}
+                    <span className="hidden sm:inline">{mdPreviewOpen ? "隐藏预览" : "预览"}</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setEditing(false)}
                   className="inline-flex h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-xs text-muted-foreground hover:text-foreground"
                 >
-                  <EyeIcon className="h-3.5 w-3.5" />
                   取消
                 </button>
                 <button
@@ -867,16 +1020,24 @@ export function SpaceWorkspacePage() {
               </div>
 
               {editorMode === "markdown" ? (
-                <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-2">
+                <div
+                  className={`grid min-h-0 flex-1 grid-cols-1 ${
+                    mdPreviewOpen ? "lg:grid-cols-2" : "lg:grid-cols-1"
+                  }`}
+                >
                   <textarea
                     value={draftContent}
                     onChange={(e) => setDraftContent(e.target.value)}
                     placeholder="使用 Markdown 编写正文..."
-                    className="h-full min-h-[420px] w-full resize-none border-r border-border bg-transparent p-6 font-mono text-sm leading-relaxed text-foreground outline-none"
+                    className={`h-full min-h-[420px] w-full resize-none bg-transparent p-4 font-mono text-sm leading-relaxed text-foreground outline-none md:p-6 ${
+                      mdPreviewOpen ? "hidden lg:block lg:border-r lg:border-border" : "block"
+                    }`}
                   />
-                  <div className="hidden overflow-y-auto p-6 lg:block">
-                    <MarkdownView content={draftContent || "*预览区域*"} />
-                  </div>
+                  {mdPreviewOpen && (
+                    <div className="min-h-0 overflow-y-auto p-4 md:p-6">
+                      <MarkdownView content={draftContent || "*预览区域*"} />
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="flex min-h-0 flex-1 flex-col">
@@ -988,15 +1149,17 @@ export function SpaceWorkspacePage() {
               )}
             </div>
           ) : asset ? (
-            <div className="mx-auto max-w-4xl px-6 py-8">
+            <div className="mx-auto max-w-5xl px-4 py-6 md:px-8 md:py-8">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/70 pb-5">
-                <div>
-                  <h1 className="m-0 text-2xl font-semibold text-foreground">{node?.title ?? asset.filename}</h1>
-                  <p className="m-0 mt-1 font-mono text-xs text-muted-foreground">
+                <div className="min-w-0">
+                  <h1 className="m-0 truncate text-xl font-semibold text-foreground md:text-2xl">
+                    {node?.title ?? asset.filename}
+                  </h1>
+                  <p className="m-0 mt-1 truncate font-mono text-xs text-muted-foreground">
                     {asset.mimeType} · {formatBytes(asset.sizeBytes)} · {currentPath}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
                     onClick={async () => {
@@ -1018,21 +1181,7 @@ export function SpaceWorkspacePage() {
                 </div>
               </div>
 
-              <div className="mt-6 flex items-center justify-center rounded-2xl border border-border bg-muted/20 p-6">
-                {asset.mimeType.startsWith("image/") ? (
-                  <img
-                    src={asset.url}
-                    alt={asset.filename}
-                    className="max-h-[70vh] max-w-full rounded-lg object-contain"
-                  />
-                ) : (
-                  <div className="py-12 text-center">
-                    <FileIcon className="mx-auto h-12 w-12 text-muted-foreground" />
-                    <p className="mt-3 text-sm text-foreground">{asset.filename}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">点击右上角「下载文件」获取原文件</p>
-                  </div>
-                )}
-              </div>
+              <AssetPreview asset={asset} onNotify={notify} />
             </div>
           ) : (
             /* 空间根或文件夹视图 */
@@ -1233,7 +1382,7 @@ export function SpaceWorkspacePage() {
         </div>
       )}
 
-      {/* 节点更多操作 / 重命名弹窗（适配移动端触控） */}
+      {/* 节点更多操作 / 重命名 / 跨空间迁移弹窗（适配移动端触控） */}
       {actionDialog && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
@@ -1243,15 +1392,28 @@ export function SpaceWorkspacePage() {
             role="dialog"
             aria-modal="true"
             aria-label="节点操作"
-            className="w-full max-w-sm rounded-t-2xl border border-border bg-background p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:pb-5"
+            className={`w-full rounded-t-2xl border border-border bg-background p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:pb-5 ${
+              actionDialog.mode === "move" ? "max-w-md" : "max-w-sm"
+            }`}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-4 flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
                 <NodeIcon node={actionDialog.node} />
-                <h2 className="m-0 truncate text-sm font-semibold text-foreground">
-                  {actionDialog.mode === "rename" ? "重命名" : actionDialog.node.title}
-                </h2>
+                <div className="min-w-0">
+                  <h2 className="m-0 truncate text-sm font-semibold text-foreground">
+                    {actionDialog.mode === "rename"
+                      ? "重命名"
+                      : actionDialog.mode === "move"
+                        ? "迁移到其他空间"
+                        : actionDialog.node.title}
+                  </h2>
+                  {actionDialog.mode === "move" && (
+                    <p className="m-0 mt-0.5 truncate text-xs text-muted-foreground">
+                      资源：{actionDialog.node.title}
+                    </p>
+                  )}
+                </div>
               </div>
               <button
                 type="button"
@@ -1282,6 +1444,14 @@ export function SpaceWorkspacePage() {
                 )}
                 <button
                   type="button"
+                  onClick={() => void openMoveMode()}
+                  className="flex h-11 items-center gap-3 rounded-xl border border-border bg-card/50 px-3.5 text-sm text-foreground transition hover:border-accent hover:bg-muted/40"
+                >
+                  <ArrowsLeftRightIcon className="h-4 w-4 text-muted-foreground" />
+                  迁移到其他空间
+                </button>
+                <button
+                  type="button"
                   onClick={() =>
                     setActionDialog((prev) => (prev ? { ...prev, mode: "rename" } : null))
                   }
@@ -1299,6 +1469,135 @@ export function SpaceWorkspacePage() {
                   删除
                 </button>
               </div>
+            ) : actionDialog.mode === "move" ? (
+              <form onSubmit={(e) => void handleSubmitMove(e)} className="space-y-4">
+                {moveLoadingSpaces ? (
+                  <p className="py-6 text-center text-xs text-muted-foreground">加载可用空间...</p>
+                ) : moveSpaces.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-xs text-muted-foreground">
+                    暂无其他可迁移的知识库空间，请先在管理页创建新空间。
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                        选择目标空间
+                      </label>
+                      <div className="grid max-h-36 gap-1.5 overflow-y-auto pr-0.5">
+                        {moveSpaces.map((s) => {
+                          const selected = s.id === moveTargetSpaceId;
+                          return (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => handleSelectMoveSpace(s.id)}
+                              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-sm transition ${
+                                selected
+                                  ? "border-accent bg-accent/10 text-foreground"
+                                  : "border-border bg-card/40 text-foreground/85 hover:border-accent/50"
+                              }`}
+                            >
+                              <span className="flex min-w-0 items-center gap-2 truncate">
+                                {s.icon && <span className="text-base leading-none">{s.icon}</span>}
+                                <span className="truncate font-medium">{s.name}</span>
+                              </span>
+                              <span
+                                className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${
+                                  s.visibility === "public"
+                                    ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+                                    : "bg-muted text-muted-foreground"
+                                }`}
+                              >
+                                {s.visibility === "public" ? (
+                                  <>
+                                    <GlobeHemisphereWestIcon className="h-3 w-3" />
+                                    公开
+                                  </>
+                                ) : (
+                                  <>
+                                    <LockSimpleIcon className="h-3 w-3" />
+                                    私有
+                                  </>
+                                )}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                        目标目录位置
+                      </label>
+                      {moveLoadingTree ? (
+                        <p className="py-4 text-center text-xs text-muted-foreground">加载目标目录...</p>
+                      ) : (
+                        <div className="max-h-44 space-y-1 overflow-y-auto rounded-xl border border-border bg-card/30 p-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setMoveTargetParentId(null)}
+                            className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                              moveTargetParentId === null
+                                ? "bg-accent/15 font-medium text-accent"
+                                : "text-foreground/85 hover:bg-muted/60"
+                            }`}
+                          >
+                            <FolderIcon className="h-3.5 w-3.5 shrink-0 text-amber-500/90" />
+                            <span className="truncate">空间根目录（/）</span>
+                          </button>
+
+                          {flattenContainerNodes(moveTargetTree).map((opt) => {
+                            const selected = moveTargetParentId === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setMoveTargetParentId(opt.id)}
+                                style={{ paddingLeft: `${opt.depth * 14 + 10}px` }}
+                                className={`flex w-full items-center gap-2 rounded-lg py-2 pr-2.5 text-left text-xs transition ${
+                                  selected
+                                    ? "bg-accent/15 font-medium text-accent"
+                                    : "text-foreground/85 hover:bg-muted/60"
+                                }`}
+                              >
+                                <NodeIcon node={{ kind: opt.kind, icon: opt.icon }} />
+                                <span className="truncate">{opt.title}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {actionDialog.node.children.length > 0 && (
+                      <p className="m-0 rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+                        该节点包含子节点，将连同其下所有子文档、子目录与附件一并迁移。
+                      </p>
+                    )}
+                  </>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={actionDialog.submitting}
+                    onClick={() =>
+                      setActionDialog((prev) => (prev ? { ...prev, mode: "menu" } : null))
+                    }
+                    className="h-10 rounded-xl border border-border px-4 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    返回
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={actionDialog.submitting || !moveTargetSpaceId || moveLoadingSpaces}
+                    className="h-10 rounded-xl bg-primary px-5 text-xs font-medium text-primary-foreground disabled:opacity-50"
+                  >
+                    {actionDialog.submitting ? "迁移中..." : "确认迁移"}
+                  </button>
+                </div>
+              </form>
             ) : (
               <form onSubmit={(e) => void handleSubmitRename(e)} className="space-y-4">
                 <input

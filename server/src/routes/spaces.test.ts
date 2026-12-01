@@ -228,12 +228,29 @@ class InMemorySpaceStore
     const existing = this.nodes.get(id);
     if (!existing) return null;
     const targetSpaceId = input.spaceId ?? existing.spaceId;
-    const targetParentId = input.parentId === undefined ? existing.parentId : input.parentId;
+    const movingSpace = targetSpaceId !== existing.spaceId;
+    const targetParentId = input.parentId === undefined ? (movingSpace ? null : existing.parentId) : input.parentId;
     const targetName = input.name !== undefined ? normalizeNodeName(input.name) : existing.name;
 
-    if (targetSpaceId !== existing.spaceId && existing.docId) {
-      const doc = this.docs.get(existing.docId);
-      if (doc) this.docs.set(doc.id, { ...doc, spaceId: targetSpaceId });
+    if (movingSpace) {
+      const stack = [id];
+      while (stack.length > 0) {
+        const curId = stack.pop()!;
+        const cur = this.nodes.get(curId);
+        if (!cur) continue;
+        this.nodes.set(curId, { ...cur, spaceId: targetSpaceId });
+        if (cur.docId) {
+          const doc = this.docs.get(cur.docId);
+          if (doc) this.docs.set(doc.id, { ...doc, spaceId: targetSpaceId });
+        }
+        if (cur.assetId) {
+          const asset = this.assets.get(cur.assetId);
+          if (asset) this.assets.set(asset.id, { ...asset, spaceId: targetSpaceId });
+        }
+        for (const child of this.nodes.values()) {
+          if (child.parentId === curId) stack.push(child.id);
+        }
+      }
     }
 
     const updated: SpaceNode = {
@@ -685,6 +702,34 @@ test("Private space asset access control via /api/assets/:id/raw", async () => {
   assert.equal(ownerRaw.headers["cache-control"], "private, no-store");
   assert.equal(ownerRaw.body, "PNGDATA");
 
+  // Non-ASCII filename (e.g. Chinese .md) must not throw ERR_INVALID_CHAR in Content-Disposition
+  const mdPayload =
+    `--${boundary}\r\n` +
+    `Content-Disposition: form-data; name="file"; filename="测试文档.md"\r\n` +
+    `Content-Type: text/markdown\r\n\r\n` +
+    `# 中文标题\r\n` +
+    `--${boundary}--\r\n`;
+  const mdUploadRes = await app.inject({
+    method: "POST",
+    url: `/api/assets?spaceId=${space.id}&attachToTree=true`,
+    headers: {
+      authorization: "Bearer owner",
+      "content-type": `multipart/form-data; boundary=${boundary}`
+    },
+    payload: mdPayload
+  });
+  assert.equal(mdUploadRes.statusCode, 201);
+  const mdAsset = mdUploadRes.json().asset as SpaceAsset;
+  const mdRaw = await app.inject({
+    method: "GET",
+    url: mdAsset.url,
+    headers: { authorization: "Bearer owner" }
+  });
+  assert.equal(mdRaw.statusCode, 200);
+  assert.equal(mdRaw.headers["content-type"], "text/markdown; charset=utf-8");
+  assert.match(String(mdRaw.headers["content-disposition"]), /filename\*=UTF-8''/);
+  assert.equal(mdRaw.body, "# 中文标题");
+
   await app.close();
 });
 
@@ -755,6 +800,73 @@ test("FS API supports mkdir -p, write, ls, tree, read, move across spaces, and r
   });
   assert.equal(rmOk.statusCode, 200);
   assert.equal(rmOk.json().ok, true);
+
+  await app.close();
+});
+
+test("PATCH /api/nodes/:id migrates a subtree across spaces and updates visibility", async () => {
+  const store = new InMemorySpaceStore();
+  const app = await createTestApp(store);
+
+  const privRes = await app.inject({
+    method: "POST",
+    url: "/api/spaces",
+    headers: { authorization: "Bearer owner" },
+    payload: { slug: "drafts", name: "Drafts", visibility: "private" }
+  });
+  const privSpace = privRes.json().space as Space;
+
+  const pubRes = await app.inject({
+    method: "POST",
+    url: "/api/spaces",
+    headers: { authorization: "Bearer owner" },
+    payload: { slug: "blog", name: "Blog", visibility: "public" }
+  });
+  const pubSpace = pubRes.json().space as Space;
+
+  const folderRes = await app.inject({
+    method: "POST",
+    url: "/api/nodes",
+    headers: { authorization: "Bearer owner" },
+    payload: { spaceId: privSpace.id, kind: "folder", name: "notes", title: "Notes" }
+  });
+  const folder = folderRes.json().node as SpaceNode;
+
+  await app.inject({
+    method: "POST",
+    url: "/api/nodes",
+    headers: { authorization: "Bearer owner" },
+    payload: { spaceId: privSpace.id, parentId: folder.id, kind: "doc", name: "hello", title: "Hello", content: "Hi" }
+  });
+
+  // Before migration: public documents list is empty
+  const beforePub = await app.inject({ method: "GET", url: "/api/public/documents" });
+  assert.equal(beforePub.json().documents.length, 0);
+
+  // Other user cannot migrate
+  const forbidden = await app.inject({
+    method: "PATCH",
+    url: `/api/nodes/${folder.id}`,
+    headers: { authorization: "Bearer other" },
+    payload: { spaceId: pubSpace.id, parentId: null }
+  });
+  assert.equal(forbidden.statusCode, 403);
+
+  // Owner migrates folder subtree from private space to public space root
+  const migrateRes = await app.inject({
+    method: "PATCH",
+    url: `/api/nodes/${folder.id}`,
+    headers: { authorization: "Bearer owner" },
+    payload: { spaceId: pubSpace.id, parentId: null }
+  });
+  assert.equal(migrateRes.statusCode, 200);
+  assert.equal(migrateRes.json().node.spaceId, pubSpace.id);
+
+  // After migration: child doc becomes publicly visible under /blog/notes/hello
+  const afterPub = await app.inject({ method: "GET", url: "/api/public/documents" });
+  const docs = afterPub.json().documents as PublicDocumentSummary[];
+  assert.equal(docs.length, 1);
+  assert.equal(docs[0].path, "/blog/notes/hello");
 
   await app.close();
 });

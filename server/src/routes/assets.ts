@@ -17,10 +17,18 @@ export interface AssetRouteRepositories {
 type AssetRepoFactory = (app: FastifyInstance) => AssetRouteRepositories;
 
 function encodeContentDisposition(filename: string, inline: boolean) {
-  const safe = filename.replace(/["\r\n]/g, "_");
-  const encoded = encodeURIComponent(filename);
+  // HTTP 头只允许可打印 ASCII，非 ASCII 字符（如中文）由 filename*=UTF-8'' 承载
+  const asciiFallback =
+    filename
+      .replace(/[^\x20-\x7E]/g, "_")
+      .replace(/["\\\r\n]/g, "_")
+      .trim() || "file";
+  const encoded = encodeURIComponent(filename).replace(
+    /['()*]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
+  );
   const mode = inline ? "inline" : "attachment";
-  return `${mode}; filename="${safe}"; filename*=UTF-8''${encoded}`;
+  return `${mode}; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
 }
 
 export function createAssetRoutes(
@@ -146,7 +154,13 @@ export function createAssetRoutes(
           request.query.download !== "1" &&
           (asset.mimeType.startsWith("image/") || asset.mimeType === "application/pdf" || asset.mimeType.startsWith("text/"));
 
-        reply.header("Content-Type", asset.mimeType || file.contentType || "application/octet-stream");
+        const rawContentType = asset.mimeType || file.contentType || "application/octet-stream";
+        const contentType =
+          rawContentType.startsWith("text/") && !rawContentType.toLowerCase().includes("charset=")
+            ? `${rawContentType}; charset=utf-8`
+            : rawContentType;
+
+        reply.header("Content-Type", contentType);
         reply.header("Content-Disposition", encodeContentDisposition(asset.filename, inline));
         reply.header("Cache-Control", isPublic ? "public, max-age=31536000, immutable" : "private, no-store");
         if (file.sizeBytes !== undefined) {

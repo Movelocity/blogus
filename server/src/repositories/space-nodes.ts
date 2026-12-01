@@ -9,7 +9,7 @@ import type {
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import * as schema from "../db/schema.js";
-import { assets, documentDateEvents, documents, spaceNodes } from "../db/schema.js";
+import { assets, documentAssets, documentDateEvents, documents, spaceNodes } from "../db/schema.js";
 
 export type SpaceNodesDatabase = PostgresJsDatabase<typeof schema>;
 
@@ -497,8 +497,9 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
     }
 
     const targetSpaceId = input.spaceId ?? existing.spaceId;
-    const targetParentId = input.parentId === undefined ? existing.parentId : input.parentId;
     const movingSpace = targetSpaceId !== existing.spaceId;
+    const targetParentId =
+      input.parentId === undefined ? (movingSpace ? null : existing.parentId) : input.parentId;
     const movingParent = targetParentId !== existing.parentId;
 
     if (targetParentId === id) {
@@ -531,8 +532,12 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
       nextName = normalized;
     }
 
-    if (nextName !== existing.name || movingSpace || movingParent) {
-      await this.assertSiblingNameAvailable(targetSpaceId, targetParentId, nextName, id);
+    if (input.name !== undefined) {
+      if (nextName !== existing.name || movingSpace || movingParent) {
+        await this.assertSiblingNameAvailable(targetSpaceId, targetParentId, nextName, id);
+      }
+    } else if (movingSpace || movingParent) {
+      nextName = await this.ensureUniqueSiblingName(targetSpaceId, targetParentId, nextName, id);
     }
 
     const nextTitle = input.title !== undefined ? input.title.trim() : existing.title;
@@ -552,6 +557,7 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
             .set({ spaceId: targetSpaceId, updatedAt: new Date() })
             .where(inArray(spaceNodes.id, subtree.nodeIds));
         }
+        const assetIdSet = new Set(subtree.assetIds);
         if (subtree.docIds.length > 0) {
           await tx
             .update(documents)
@@ -561,12 +567,22 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
             .update(documentDateEvents)
             .set({ spaceId: targetSpaceId })
             .where(inArray(documentDateEvents.documentId, subtree.docIds));
+
+          // 同步文档内嵌引用的资产归属空间，确保权限边界一致
+          const linkedAssets = await tx
+            .select({ assetId: documentAssets.assetId })
+            .from(documentAssets)
+            .where(inArray(documentAssets.documentId, subtree.docIds));
+          for (const row of linkedAssets) {
+            assetIdSet.add(row.assetId);
+          }
         }
-        if (subtree.assetIds.length > 0) {
+        const allAssetIds = Array.from(assetIdSet);
+        if (allAssetIds.length > 0) {
           await tx
             .update(assets)
             .set({ spaceId: targetSpaceId })
-            .where(inArray(assets.id, subtree.assetIds));
+            .where(inArray(assets.id, allAssetIds));
         }
       }
 
