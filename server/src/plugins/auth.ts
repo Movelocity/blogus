@@ -18,38 +18,54 @@ export const authPlugin = fp(async (app) => {
     secret: config.jwt.secret
   });
 
+  async function verifyUserSession(request: Parameters<typeof app.authenticate>[0]) {
+    const payload = await request.jwtVerify<{
+      sub: string;
+      sid?: string;
+      email: string;
+      name?: string;
+      role?: "admin" | "user";
+      tokenUse?: string;
+    }>();
+    if (payload.tokenUse && payload.tokenUse !== "access") {
+      return { ok: false as const, code: "invalid_token_type", message: "Invalid token type" };
+    }
+    if (!payload.sid) {
+      return { ok: false as const, code: "missing_session", message: "Missing session" };
+    }
+
+    const repository = new DrizzleAuthRepository(app.db);
+    const session = await repository.findActiveSession(payload.sid);
+    if (!session || session.userId !== payload.sub) {
+      return { ok: false as const, code: "invalid_session", message: "Invalid session" };
+    }
+
+    const user = await repository.findUserById(payload.sub);
+    if (!user) {
+      return { ok: false as const, code: "invalid_user", message: "Invalid user" };
+    }
+
+    request.currentUser = toCurrentUser(user);
+    request.authSessionId = session.id;
+    return { ok: true as const };
+  }
+
   app.decorate("authenticate", async (request, reply) => {
     try {
-      const payload = await request.jwtVerify<{
-        sub: string;
-        sid?: string;
-        email: string;
-        name?: string;
-        role?: "admin" | "user";
-        tokenUse?: string;
-      }>();
-      if (payload.tokenUse && payload.tokenUse !== "access") {
-        return sendApiError(reply, 401, "invalid_token_type", "Invalid token type");
+      const result = await verifyUserSession(request);
+      if (!result.ok) {
+        return sendApiError(reply, 401, result.code, result.message);
       }
-      if (!payload.sid) {
-        return sendApiError(reply, 401, "missing_session", "Missing session");
-      }
-
-      const repository = new DrizzleAuthRepository(app.db);
-      const session = await repository.findActiveSession(payload.sid);
-      if (!session || session.userId !== payload.sub) {
-        return sendApiError(reply, 401, "invalid_session", "Invalid session");
-      }
-
-      const user = await repository.findUserById(payload.sub);
-      if (!user) {
-        return sendApiError(reply, 401, "invalid_user", "Invalid user");
-      }
-
-      request.currentUser = toCurrentUser(user);
-      request.authSessionId = session.id;
     } catch {
       return sendApiError(reply, 401, "unauthorized", "Unauthorized");
+    }
+  });
+
+  app.decorate("optionalAuthenticate", async (request) => {
+    try {
+      await verifyUserSession(request);
+    } catch {
+      // Anonymous request: leave request.currentUser undefined
     }
   });
 });

@@ -1,4 +1,20 @@
-import { boolean, date, index, integer, pgTable, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
+import {
+  bigint,
+  boolean,
+  date,
+  doublePrecision,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+  varchar
+} from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 
 export const users = pgTable("users", {
@@ -147,4 +163,153 @@ export const textCardPanes = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull()
   },
   (table) => [index("text_card_panes_workspace_id_idx").on(table.workspaceId)]
+);
+
+// ---------------------------------------------------------------------------
+// Document Spaces
+// ---------------------------------------------------------------------------
+
+export const spaces = pgTable(
+  "spaces",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    slug: varchar("slug", { length: 120 }).notNull().unique(),
+    name: varchar("name", { length: 160 }).notNull(),
+    description: text("description").default("").notNull(),
+    icon: varchar("icon", { length: 64 }),
+    coverImageUrl: text("cover_image_url"),
+    visibility: varchar("visibility", { length: 24 }).default("private").notNull(),
+    sortOrder: integer("sort_order").default(0).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => [
+    index("spaces_owner_id_idx").on(table.ownerId),
+    index("spaces_visibility_idx").on(table.visibility)
+  ]
+);
+
+export const documents = pgTable(
+  "documents",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    spaceId: uuid("space_id")
+      .notNull()
+      .references(() => spaces.id, { onDelete: "cascade" }),
+    authorId: uuid("author_id").references(() => users.id, { onDelete: "set null" }),
+    title: varchar("title", { length: 240 }).notNull(),
+    contentFormat: varchar("content_format", { length: 24 }).default("markdown").notNull(),
+    content: text("content").default("").notNull(),
+    richContent: jsonb("rich_content"),
+    richSchemaVersion: integer("rich_schema_version"),
+    excerpt: text("excerpt"),
+    coverImageUrl: text("cover_image_url"),
+    tags: text("tags").array(),
+    status: varchar("status", { length: 24 }).default("draft").notNull(),
+    viewCount: bigint("view_count", { mode: "number" }).default(0).notNull(),
+    lastViewedAt: timestamp("last_viewed_at", { withTimezone: true }),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => [
+    index("documents_space_status_pub_idx").on(table.spaceId, table.status, table.publishedAt),
+    index("documents_public_views_idx").on(table.status, table.viewCount, table.publishedAt)
+  ]
+);
+
+export const assets = pgTable(
+  "assets",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    spaceId: uuid("space_id").references(() => spaces.id, { onDelete: "cascade" }),
+    storageDriver: varchar("storage_driver", { length: 24 }).notNull(),
+    bucket: varchar("bucket", { length: 120 }).notNull(),
+    objectKey: text("object_key").notNull(),
+    filename: varchar("filename", { length: 240 }).notNull(),
+    mimeType: varchar("mime_type", { length: 160 }).notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).default(0).notNull(),
+    sha256: varchar("sha256", { length: 64 }),
+    width: integer("width"),
+    height: integer("height"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => [index("assets_space_id_idx").on(table.spaceId)]
+);
+
+export const spaceNodes = pgTable(
+  "space_nodes",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    spaceId: uuid("space_id")
+      .notNull()
+      .references(() => spaces.id, { onDelete: "cascade" }),
+    parentId: uuid("parent_id").references((): AnyPgColumn => spaceNodes.id, { onDelete: "cascade" }),
+    kind: varchar("kind", { length: 24 }).notNull(),
+    name: varchar("name", { length: 180 }).notNull(),
+    title: varchar("title", { length: 240 }).notNull(),
+    icon: varchar("icon", { length: 64 }),
+    position: doublePrecision("position").default(0).notNull(),
+    docId: uuid("doc_id")
+      .unique()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    assetId: uuid("asset_id")
+      .unique()
+      .references(() => assets.id, { onDelete: "cascade" }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => [
+    uniqueIndex("space_nodes_root_name_uniq")
+      .on(table.spaceId, table.name)
+      .where(sql`${table.parentId} IS NULL`),
+    uniqueIndex("space_nodes_child_name_uniq")
+      .on(table.spaceId, table.parentId, table.name)
+      .where(sql`${table.parentId} IS NOT NULL`),
+    index("space_nodes_space_parent_pos_idx").on(table.spaceId, table.parentId, table.position)
+  ]
+);
+
+export const documentAssets = pgTable(
+  "document_assets",
+  {
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    assetId: uuid("asset_id")
+      .notNull()
+      .references(() => assets.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => [
+    primaryKey({ columns: [table.documentId, table.assetId] }),
+    index("document_assets_asset_id_idx").on(table.assetId)
+  ]
+);
+
+export const documentDateEvents = pgTable(
+  "document_date_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    spaceId: uuid("space_id")
+      .notNull()
+      .references(() => spaces.id, { onDelete: "cascade" }),
+    documentId: uuid("document_id")
+      .notNull()
+      .unique()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    eventDate: date("event_date", { mode: "date" }).notNull(),
+    title: varchar("title", { length: 240 }).notNull(),
+    publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => [
+    index("document_date_events_event_date_idx").on(table.eventDate),
+    index("document_date_events_space_id_idx").on(table.spaceId)
+  ]
 );

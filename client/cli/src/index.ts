@@ -2,7 +2,9 @@
 import { Command } from "commander";
 import { registerAuthCommands } from "./commands/auth.js";
 import { registerFolderCommands } from "./commands/folder.js";
+import { registerFsCommands } from "./commands/fs.js";
 import { registerPostCommands } from "./commands/post.js";
+import { registerSpaceCommands } from "./commands/space.js";
 import { registerUploadCommands } from "./commands/upload.js";
 import { SessionExpiredError } from "./lib/http.js";
 
@@ -11,9 +13,11 @@ const program = new Command();
 program
   .name("blogus-cli")
   .description("Command line interface for Blogus")
-  .version("0.1.0");
+  .version("0.2.0");
 
 registerAuthCommands(program);
+registerSpaceCommands(program);
+registerFsCommands(program);
 registerFolderCommands(program);
 registerPostCommands(program);
 registerUploadCommands(program);

@@ -30,7 +30,17 @@ async function tryRefreshToken(config: { apiBaseUrl: string; refreshToken?: stri
   }
 }
 
-export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+async function parseErrorMessage(response: Response): Promise<string> {
+  const body = await response.text();
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: string } };
+    return parsed.error?.message ?? body;
+  } catch {
+    return body;
+  }
+}
+
+export async function apiFetchRaw(path: string, init?: RequestInit): Promise<Response> {
   const config = await readConfig();
   const headers = new Headers(init?.headers);
   const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
@@ -43,8 +53,8 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
   }
 
   const response = await fetch(`${config.apiBaseUrl}${path}`, {
-    headers,
-    ...init
+    ...init,
+    headers
   });
 
   if (response.status === 401 && !AUTH_PATHS.some((p) => path.endsWith(p))) {
@@ -53,38 +63,25 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
       await writeConfig({ ...config, token: refreshed.accessToken, refreshToken: refreshed.refreshToken });
       headers.set("authorization", `Bearer ${refreshed.accessToken}`);
       const retryResponse = await fetch(`${config.apiBaseUrl}${path}`, {
-        headers,
-        ...init
+        ...init,
+        headers
       });
       if (!retryResponse.ok) {
-        const body = await retryResponse.text();
-        let message = body;
-        try {
-          const parsed = JSON.parse(body) as { error?: { message?: string } };
-          message = parsed.error?.message ?? body;
-        } catch {
-          message = body;
-        }
-        throw new Error(`Request failed: ${retryResponse.status} ${message}`);
+        throw new Error(`Request failed: ${retryResponse.status} ${await parseErrorMessage(retryResponse)}`);
       }
-      return retryResponse.json() as Promise<T>;
+      return retryResponse;
     }
     throw new SessionExpiredError();
   }
 
   if (!response.ok) {
-    const body = await response.text();
-    let message = body;
-
-    try {
-      const parsed = JSON.parse(body) as { error?: { message?: string } };
-      message = parsed.error?.message ?? body;
-    } catch {
-      message = body;
-    }
-
-    throw new Error(`Request failed: ${response.status} ${message}`);
+    throw new Error(`Request failed: ${response.status} ${await parseErrorMessage(response)}`);
   }
 
+  return response;
+}
+
+export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await apiFetchRaw(path, init);
   return response.json() as Promise<T>;
 }

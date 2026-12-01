@@ -164,6 +164,138 @@ async function ensureDatabaseSchema(client: postgres.Sql) {
   await client`
     CREATE INDEX IF NOT EXISTS text_card_panes_workspace_id_idx ON text_card_panes(workspace_id)
   `;
+
+  // Document Spaces schema
+  await client`
+    CREATE TABLE IF NOT EXISTS spaces (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      owner_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      slug varchar(120) NOT NULL UNIQUE,
+      name varchar(160) NOT NULL,
+      description text NOT NULL DEFAULT '',
+      icon varchar(64),
+      cover_image_url text,
+      visibility varchar(24) NOT NULL DEFAULT 'private',
+      sort_order integer NOT NULL DEFAULT 0,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+  await client`
+    CREATE INDEX IF NOT EXISTS spaces_owner_id_idx ON spaces(owner_id)
+  `;
+  await client`
+    CREATE INDEX IF NOT EXISTS spaces_visibility_idx ON spaces(visibility)
+  `;
+
+  await client`
+    CREATE TABLE IF NOT EXISTS documents (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      space_id uuid NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+      author_id uuid REFERENCES users(id) ON DELETE SET NULL,
+      title varchar(240) NOT NULL,
+      content_format varchar(24) NOT NULL DEFAULT 'markdown',
+      content text NOT NULL DEFAULT '',
+      rich_content jsonb,
+      rich_schema_version integer,
+      excerpt text,
+      cover_image_url text,
+      tags text[],
+      status varchar(24) NOT NULL DEFAULT 'draft',
+      view_count bigint NOT NULL DEFAULT 0,
+      last_viewed_at timestamptz,
+      published_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+  await client`
+    CREATE INDEX IF NOT EXISTS documents_space_status_pub_idx ON documents(space_id, status, published_at DESC)
+  `;
+  await client`
+    CREATE INDEX IF NOT EXISTS documents_public_views_idx ON documents(status, view_count DESC, published_at DESC)
+  `;
+
+  await client`
+    CREATE TABLE IF NOT EXISTS assets (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      space_id uuid REFERENCES spaces(id) ON DELETE CASCADE,
+      storage_driver varchar(24) NOT NULL,
+      bucket varchar(120) NOT NULL,
+      object_key text NOT NULL,
+      filename varchar(240) NOT NULL,
+      mime_type varchar(160) NOT NULL,
+      size_bytes bigint NOT NULL DEFAULT 0,
+      sha256 varchar(64),
+      width integer,
+      height integer,
+      created_by uuid REFERENCES users(id) ON DELETE SET NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+  await client`
+    CREATE INDEX IF NOT EXISTS assets_space_id_idx ON assets(space_id)
+  `;
+
+  await client`
+    CREATE TABLE IF NOT EXISTS space_nodes (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      space_id uuid NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+      parent_id uuid REFERENCES space_nodes(id) ON DELETE CASCADE,
+      kind varchar(24) NOT NULL,
+      name varchar(180) NOT NULL,
+      title varchar(240) NOT NULL,
+      icon varchar(64),
+      position double precision NOT NULL DEFAULT 0,
+      doc_id uuid UNIQUE REFERENCES documents(id) ON DELETE CASCADE,
+      asset_id uuid UNIQUE REFERENCES assets(id) ON DELETE CASCADE,
+      created_by uuid REFERENCES users(id) ON DELETE SET NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+  await client`
+    CREATE UNIQUE INDEX IF NOT EXISTS space_nodes_root_name_uniq
+      ON space_nodes(space_id, name) WHERE parent_id IS NULL
+  `;
+  await client`
+    CREATE UNIQUE INDEX IF NOT EXISTS space_nodes_child_name_uniq
+      ON space_nodes(space_id, parent_id, name) WHERE parent_id IS NOT NULL
+  `;
+  await client`
+    CREATE INDEX IF NOT EXISTS space_nodes_space_parent_pos_idx
+      ON space_nodes(space_id, parent_id, position)
+  `;
+
+  await client`
+    CREATE TABLE IF NOT EXISTS document_assets (
+      document_id uuid NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      asset_id uuid NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (document_id, asset_id)
+    )
+  `;
+  await client`
+    CREATE INDEX IF NOT EXISTS document_assets_asset_id_idx ON document_assets(asset_id)
+  `;
+
+  await client`
+    CREATE TABLE IF NOT EXISTS document_date_events (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      space_id uuid NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+      document_id uuid NOT NULL UNIQUE REFERENCES documents(id) ON DELETE CASCADE,
+      event_date date NOT NULL,
+      title varchar(240) NOT NULL,
+      published_at timestamptz NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+  await client`
+    CREATE INDEX IF NOT EXISTS document_date_events_event_date_idx ON document_date_events(event_date)
+  `;
+  await client`
+    CREATE INDEX IF NOT EXISTS document_date_events_space_id_idx ON document_date_events(space_id)
+  `;
 }
 
 async function seedDefaultInviteCode(client: postgres.Sql) {

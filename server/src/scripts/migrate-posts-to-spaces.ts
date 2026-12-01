@@ -1,0 +1,198 @@
+import { asc, eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
+import { config } from "../config.js";
+import * as schema from "../db/schema.js";
+import { documentDateEvents, documents, folders, posts, spaceNodes, spaces, users } from "../db/schema.js";
+import { normalizeNodeName } from "../repositories/space-nodes.js";
+
+const dryRun = process.argv.includes("--dry-run");
+const targetSlug = process.env.MIGRATE_SPACE_SLUG?.trim() || "blog";
+const targetName = process.env.MIGRATE_SPACE_NAME?.trim() || "博客文档";
+
+async function main() {
+  const client = postgres(config.database.url, { max: 4, onnotice: () => {} });
+  const db = drizzle(client, { schema });
+
+  try {
+    const [adminUser] = await db
+      .select()
+      .from(users)
+      .where(eq(users.role, "admin"))
+      .orderBy(asc(users.createdAt))
+      .limit(1);
+
+    const owner =
+      adminUser ??
+      (await db.select().from(users).orderBy(asc(users.createdAt)).limit(1))[0];
+
+    if (!owner) {
+      console.log("No users found in database; nothing to migrate.");
+      return;
+    }
+
+    const allFolders = await db.select().from(folders).orderBy(asc(folders.createdAt));
+    const allPosts = await db.select().from(posts).orderBy(asc(posts.createdAt));
+
+    console.log(
+      `Found ${allFolders.length} folder(s) and ${allPosts.length} post(s). Target space: /${targetSlug} (${targetName}), owner=${owner.email}${dryRun ? " [DRY RUN]" : ""}`
+    );
+
+    if (dryRun) {
+      return;
+    }
+
+    // 1. Ensure default public space exists
+    let [space] = await db.select().from(spaces).where(eq(spaces.slug, targetSlug)).limit(1);
+    if (!space) {
+      [space] = await db
+        .insert(spaces)
+        .values({
+          ownerId: owner.id,
+          slug: targetSlug,
+          name: targetName,
+          description: "从历史博客文章迁移的默认公开文档空间",
+          visibility: "public",
+          sortOrder: 0
+        })
+        .returning();
+      console.log(`Created space /${space.slug} (${space.id})`);
+    } else {
+      console.log(`Reusing existing space /${space.slug} (${space.id})`);
+    }
+
+    // 2. Migrate folders -> space_nodes(kind='folder') using folder.id for idempotency
+    let migratedFolders = 0;
+    let folderPos = 1000;
+    const usedNamesByParent = new Map<string, Set<string>>();
+
+    const existingNodes = await db.select().from(spaceNodes).where(eq(spaceNodes.spaceId, space.id));
+    for (const node of existingNodes) {
+      const key = node.parentId ?? "__root__";
+      const set = usedNamesByParent.get(key) ?? new Set<string>();
+      set.add(node.name);
+      usedNamesByParent.set(key, set);
+    }
+
+    function claimUniqueName(parentId: string | null, preferred: string): string {
+      const key = parentId ?? "__root__";
+      const set = usedNamesByParent.get(key) ?? new Set<string>();
+      const base = normalizeNodeName(preferred) || "item";
+      let candidate = base;
+      let suffix = 2;
+      while (set.has(candidate)) {
+        candidate = `${base}-${suffix}`;
+        suffix += 1;
+      }
+      set.add(candidate);
+      usedNamesByParent.set(key, set);
+      return candidate;
+    }
+
+    const existingNodeIds = new Set(existingNodes.map((n) => n.id));
+    const existingDocIds = new Set(existingNodes.map((n) => n.docId).filter((id): id is string => Boolean(id)));
+
+    for (const folder of allFolders) {
+      if (existingNodeIds.has(folder.id)) {
+        continue;
+      }
+      const name = claimUniqueName(null, folder.name);
+      await db
+        .insert(spaceNodes)
+        .values({
+          id: folder.id,
+          spaceId: space.id,
+          parentId: null,
+          kind: "folder",
+          name,
+          title: folder.name,
+          position: folderPos,
+          createdBy: folder.userId,
+          createdAt: folder.createdAt,
+          updatedAt: folder.updatedAt
+        })
+        .onConflictDoNothing();
+      folderPos += 1000;
+      migratedFolders += 1;
+    }
+
+    // 3. Migrate posts -> documents + space_nodes(kind='doc') + document_date_events
+    let migratedDocs = 0;
+    let docPos = folderPos + 1000;
+
+    for (const post of allPosts) {
+      if (existingDocIds.has(post.id)) {
+        continue;
+      }
+
+      const parentId = post.folderId ?? null;
+      const nodeName = claimUniqueName(parentId, post.slug || post.title);
+
+      await db.transaction(async (tx) => {
+        await tx
+          .insert(documents)
+          .values({
+            id: post.id,
+            spaceId: space.id,
+            authorId: owner.id,
+            title: post.title,
+            contentFormat: "markdown",
+            content: post.content,
+            excerpt: post.excerpt,
+            coverImageUrl: post.coverImageUrl,
+            tags: post.tags,
+            status: post.status,
+            viewCount: 0,
+            publishedAt: post.publishedAt,
+            createdAt: post.createdAt,
+            updatedAt: post.updatedAt
+          })
+          .onConflictDoNothing();
+
+        await tx
+          .insert(spaceNodes)
+          .values({
+            spaceId: space.id,
+            parentId,
+            kind: "doc",
+            name: nodeName,
+            title: post.title,
+            position: docPos,
+            docId: post.id,
+            createdBy: owner.id,
+            createdAt: post.createdAt,
+            updatedAt: post.updatedAt
+          })
+          .onConflictDoNothing();
+
+        if (post.status === "published") {
+          const eventAt = post.publishedAt ?? post.createdAt;
+          await tx
+            .insert(documentDateEvents)
+            .values({
+              spaceId: space.id,
+              documentId: post.id,
+              eventDate: eventAt,
+              title: post.title,
+              publishedAt: eventAt
+            })
+            .onConflictDoNothing();
+        }
+      });
+
+      docPos += 1000;
+      migratedDocs += 1;
+    }
+
+    console.log(
+      `Migration complete: ${migratedFolders} folder(s) and ${migratedDocs} document(s) migrated into /${space.slug}.`
+    );
+  } finally {
+    await client.end();
+  }
+}
+
+main().catch((err) => {
+  console.error("Migration failed:", err);
+  process.exit(1);
+});

@@ -185,3 +185,198 @@ export interface ImportTextCardPaneInput {
 export interface ImportTextCardPanesInput {
   panes: ImportTextCardPaneInput[];
 }
+
+// ---------------------------------------------------------------------------
+// Document Spaces (Spaces, Nodes, Documents, Assets, FS)
+// ---------------------------------------------------------------------------
+
+export type SpaceVisibility = "public" | "private";
+export type SpaceNodeKind = "folder" | "doc" | "asset";
+export type DocumentStatus = "draft" | "published" | "archived";
+export type DocumentContentFormat = "markdown" | "lexical";
+
+export interface Space {
+  id: string;
+  ownerId: string;
+  slug: string;
+  name: string;
+  description: string;
+  icon?: string;
+  coverImageUrl?: string;
+  visibility: SpaceVisibility;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateSpaceInput {
+  slug: string;
+  name: string;
+  description?: string;
+  icon?: string | null;
+  coverImageUrl?: string | null;
+  visibility?: SpaceVisibility;
+  sortOrder?: number;
+}
+
+export interface UpdateSpaceInput {
+  slug?: string;
+  name?: string;
+  description?: string;
+  icon?: string | null;
+  coverImageUrl?: string | null;
+  visibility?: SpaceVisibility;
+  sortOrder?: number;
+}
+
+export interface SpaceNode {
+  id: string;
+  spaceId: string;
+  parentId: string | null;
+  kind: SpaceNodeKind;
+  name: string;
+  title: string;
+  icon?: string;
+  position: number;
+  docId?: string;
+  assetId?: string;
+  createdBy?: string;
+  createdAt: string;
+  updatedAt: string;
+  /** 仅在树查询/列表查询中按需附加的轻量元信息 */
+  docStatus?: DocumentStatus;
+  contentFormat?: DocumentContentFormat;
+  assetMimeType?: string;
+  assetSizeBytes?: number;
+  hasChildren?: boolean;
+}
+
+export interface SpaceNodeTreeItem extends SpaceNode {
+  path: string;
+  children: SpaceNodeTreeItem[];
+}
+
+export interface CreateNodeInput {
+  spaceId: string;
+  parentId?: string | null;
+  kind: SpaceNodeKind;
+  name?: string;
+  title: string;
+  icon?: string | null;
+  position?: number;
+  /** kind = 'doc' 时可选的初始文档属性 */
+  content?: string;
+  contentFormat?: DocumentContentFormat;
+  richContent?: unknown;
+  richSchemaVersion?: number | null;
+  excerpt?: string | null;
+  coverImageUrl?: string | null;
+  tags?: string[];
+  status?: DocumentStatus;
+  /** kind = 'asset' 时绑定的已上传资产 ID */
+  assetId?: string;
+}
+
+export interface UpdateNodeInput {
+  parentId?: string | null;
+  spaceId?: string;
+  name?: string;
+  title?: string;
+  icon?: string | null;
+  position?: number;
+}
+
+export interface SpaceDocument {
+  id: string;
+  spaceId: string;
+  spaceSlug?: string;
+  spaceName?: string;
+  spaceVisibility?: SpaceVisibility;
+  nodeId?: string;
+  path?: string;
+  authorId?: string;
+  title: string;
+  contentFormat: DocumentContentFormat;
+  content: string;
+  richContent?: unknown;
+  richSchemaVersion?: number;
+  excerpt?: string;
+  coverImageUrl?: string;
+  tags: string[];
+  status: DocumentStatus;
+  viewCount: number;
+  lastViewedAt?: string;
+  publishedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  assets?: SpaceAsset[];
+}
+
+export type PublicDocumentSummary = Omit<SpaceDocument, "content" | "richContent" | "assets">;
+
+export interface UpdateDocumentInput {
+  title?: string;
+  contentFormat?: DocumentContentFormat;
+  content?: string;
+  richContent?: unknown;
+  richSchemaVersion?: number | null;
+  excerpt?: string | null;
+  coverImageUrl?: string | null;
+  tags?: string[];
+  status?: DocumentStatus;
+  assetIds?: string[];
+}
+
+export interface SpaceAsset {
+  id: string;
+  spaceId?: string;
+  storageDriver: "local" | "minio";
+  bucket: string;
+  objectKey: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256?: string;
+  width?: number;
+  height?: number;
+  url: string;
+  createdBy?: string;
+  createdAt: string;
+}
+
+export interface DocumentCalendarSummary {
+  id: string;
+  spaceId: string;
+  spaceSlug: string;
+  spaceName: string;
+  nodePath?: string;
+  title: string;
+  publishedAt: string;
+}
+
+export interface DocumentCalendarMonthIndex {
+  index: Record<string, DocumentCalendarSummary[]>;
+}
+
+export interface FsEntry {
+  kind: "space" | SpaceNodeKind;
+  id: string;
+  name: string;
+  title: string;
+  path: string;
+  spaceId?: string;
+  spaceSlug?: string;
+  visibility?: SpaceVisibility;
+  docId?: string;
+  docStatus?: DocumentStatus;
+  contentFormat?: DocumentContentFormat;
+  assetId?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  hasChildren?: boolean;
+  updatedAt: string;
+}
+
+export interface FsTreeNode extends FsEntry {
+  children: FsTreeNode[];
+}

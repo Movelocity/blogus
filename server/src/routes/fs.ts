@@ -1,0 +1,674 @@
+import type { FsEntry, FsTreeNode, Space, SpaceNode, SpaceNodeTreeItem } from "@blogus/shared";
+import type { FastifyInstance, FastifyPluginAsync } from "fastify";
+import { sendApiError } from "../http/errors.js";
+import { DrizzleAssetRepository, type AssetRepository } from "../repositories/assets.js";
+import { DrizzleDocumentRepository, type DocumentRepository } from "../repositories/documents.js";
+import {
+  buildNodePathMap,
+  buildNodeTree,
+  DrizzleSpaceNodeRepository,
+  normalizeNodeName,
+  splitFsPath,
+  type SpaceNodeRepository
+} from "../repositories/space-nodes.js";
+import {
+  canReadSpace,
+  canWriteSpace,
+  DrizzleSpaceRepository,
+  type SpaceRepository
+} from "../repositories/spaces.js";
+import {
+  fsMkdirBodySchema,
+  fsMoveBodySchema,
+  fsPathQuerySchema,
+  fsRmQuerySchema,
+  fsWriteBodySchema
+} from "../schema/spaces.js";
+
+export interface FsRouteRepositories {
+  spaces: SpaceRepository;
+  nodes: SpaceNodeRepository;
+  documents: DocumentRepository;
+  assets: AssetRepository;
+}
+
+type FsRepoFactory = (app: FastifyInstance) => FsRouteRepositories;
+
+function spaceToFsEntry(space: Space): FsEntry {
+  return {
+    kind: "space",
+    id: space.id,
+    name: space.slug,
+    title: space.name,
+    path: `/${space.slug}`,
+    spaceId: space.id,
+    spaceSlug: space.slug,
+    visibility: space.visibility,
+    hasChildren: true,
+    updatedAt: space.updatedAt
+  };
+}
+
+function nodeToFsEntry(space: Space, node: SpaceNode, path: string): FsEntry {
+  return {
+    kind: node.kind,
+    id: node.id,
+    name: node.name,
+    title: node.title,
+    path,
+    spaceId: space.id,
+    spaceSlug: space.slug,
+    visibility: space.visibility,
+    docId: node.docId,
+    docStatus: node.docStatus,
+    contentFormat: node.contentFormat,
+    assetId: node.assetId,
+    mimeType: node.assetMimeType,
+    sizeBytes: node.assetSizeBytes,
+    hasChildren: node.hasChildren,
+    updatedAt: node.updatedAt
+  };
+}
+
+function treeItemToFsTree(space: Space, item: SpaceNodeTreeItem, remainingDepth?: number): FsTreeNode {
+  const children =
+    remainingDepth === undefined || remainingDepth > 1
+      ? item.children.map((child) =>
+          treeItemToFsTree(space, child, remainingDepth === undefined ? undefined : remainingDepth - 1)
+        )
+      : [];
+
+  return {
+    ...nodeToFsEntry(space, item, item.path),
+    children
+  };
+}
+
+export function createFsRoutes(
+  createRepos: FsRepoFactory = (app) => ({
+    spaces: new DrizzleSpaceRepository(app.db),
+    nodes: new DrizzleSpaceNodeRepository(app.db),
+    documents: new DrizzleDocumentRepository(app.db),
+    assets: new DrizzleAssetRepository(app.db)
+  })
+): FastifyPluginAsync {
+  return async (app) => {
+    const repos = createRepos(app);
+
+    async function ensureParentPath(
+      space: Space,
+      parentSegments: string[],
+      userId: string,
+      createParents: boolean
+    ): Promise<string | null> {
+      if (parentSegments.length === 0) {
+        return null;
+      }
+
+      const nodes = await repos.nodes.listNodesBySpace(space.id, { includeUnpublished: true });
+      let currentParentId: string | null = null;
+
+      for (const seg of parentSegments) {
+        const match = nodes.find((n) => (n.parentId ?? null) === currentParentId && n.name === seg);
+        if (match) {
+          if (match.kind === "asset") {
+            throw Object.assign(new Error(`Path segment is an asset and cannot contain children: ${seg}`), {
+              statusCode: 400
+            });
+          }
+          currentParentId = match.id;
+          continue;
+        }
+
+        if (!createParents) {
+          throw Object.assign(new Error(`Parent path not found: ${seg}`), { statusCode: 404 });
+        }
+
+        const created = await repos.nodes.createNode(
+          {
+            spaceId: space.id,
+            parentId: currentParentId,
+            kind: "folder",
+            name: seg,
+            title: seg
+          },
+          userId
+        );
+        nodes.push(created);
+        currentParentId = created.id;
+      }
+
+      return currentParentId;
+    }
+
+    // GET /api/fs/ls?path=/...
+    app.get<{ Querystring: unknown }>("/ls", { preHandler: app.authenticate }, async (request, reply) => {
+      const query = fsPathQuerySchema.parse(request.query);
+      const segments = splitFsPath(query.path);
+
+      if (segments.length === 0) {
+        const spaces = await repos.spaces.listSpaces(request.currentUser);
+        return {
+          path: "/",
+          entries: spaces.map(spaceToFsEntry)
+        };
+      }
+
+      const [spaceSlug, ...rest] = segments;
+      const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+      if (!space || !canReadSpace(space, request.currentUser)) {
+        return sendApiError(reply, 404, "not_found", `Path not found: ${query.path}`);
+      }
+
+      const includeUnpublished = canWriteSpace(space, request.currentUser);
+      const allNodes = await repos.nodes.listNodesBySpace(space.id, { includeUnpublished });
+      const pathMap = buildNodePathMap(space.slug, allNodes);
+
+      if (rest.length === 0) {
+        const rootChildren = allNodes.filter((n) => n.parentId === null);
+        return {
+          path: `/${space.slug}`,
+          entries: rootChildren.map((n) => nodeToFsEntry(space, n, pathMap.get(n.id) ?? `/${space.slug}/${n.name}`))
+        };
+      }
+
+      const resolved = await repos.nodes.resolvePathInSpace(space.id, space.slug, rest, { includeUnpublished });
+      if (!resolved) {
+        return sendApiError(reply, 404, "not_found", `Path not found: ${query.path}`);
+      }
+
+      const children = allNodes.filter((n) => n.parentId === resolved.node.id);
+      return {
+        path: resolved.path,
+        node: nodeToFsEntry(space, resolved.node, resolved.path),
+        entries: children.map((n) => nodeToFsEntry(space, n, pathMap.get(n.id) ?? `${resolved.path}/${n.name}`))
+      };
+    });
+
+    // GET /api/fs/tree?path=/...&depth=N
+    app.get<{ Querystring: unknown }>("/tree", { preHandler: app.authenticate }, async (request, reply) => {
+      const query = fsPathQuerySchema.parse(request.query);
+      const segments = splitFsPath(query.path);
+
+      if (segments.length === 0) {
+        const spaces = await repos.spaces.listSpaces(request.currentUser);
+        const trees: FsTreeNode[] = [];
+        for (const space of spaces) {
+          const includeUnpublished = canWriteSpace(space, request.currentUser);
+          const nodes = await repos.nodes.listNodesBySpace(space.id, { includeUnpublished });
+          const rootItems = buildNodeTree(space.slug, nodes);
+          const children =
+            query.depth === 1
+              ? []
+              : rootItems.map((item) =>
+                  treeItemToFsTree(space, item, query.depth === undefined ? undefined : query.depth - 1)
+                );
+          trees.push({
+            ...spaceToFsEntry(space),
+            children
+          });
+        }
+        return { path: "/", tree: trees };
+      }
+
+      const [spaceSlug, ...rest] = segments;
+      const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+      if (!space || !canReadSpace(space, request.currentUser)) {
+        return sendApiError(reply, 404, "not_found", `Path not found: ${query.path}`);
+      }
+
+      const includeUnpublished = canWriteSpace(space, request.currentUser);
+      const nodes = await repos.nodes.listNodesBySpace(space.id, { includeUnpublished });
+      const rootItems = buildNodeTree(space.slug, nodes);
+
+      if (rest.length === 0) {
+        return {
+          path: `/${space.slug}`,
+          tree: rootItems.map((item) => treeItemToFsTree(space, item, query.depth))
+        };
+      }
+
+      const targetPath = `/${space.slug}/${rest.join("/")}`;
+      function findSubtree(items: SpaceNodeTreeItem[]): SpaceNodeTreeItem | null {
+        for (const item of items) {
+          if (item.path === targetPath) return item;
+          const found = findSubtree(item.children);
+          if (found) return found;
+        }
+        return null;
+      }
+
+      const found = findSubtree(rootItems);
+      if (!found) {
+        return sendApiError(reply, 404, "not_found", `Path not found: ${query.path}`);
+      }
+
+      return {
+        path: found.path,
+        tree: [treeItemToFsTree(space, found, query.depth)]
+      };
+    });
+
+    // GET /api/fs/stat?path=/...
+    app.get<{ Querystring: unknown }>("/stat", { preHandler: app.authenticate }, async (request, reply) => {
+      const query = fsPathQuerySchema.parse(request.query);
+      const segments = splitFsPath(query.path);
+
+      if (segments.length === 0) {
+        return {
+          entry: {
+            kind: "root",
+            path: "/"
+          }
+        };
+      }
+
+      const [spaceSlug, ...rest] = segments;
+      const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+      if (!space || !canReadSpace(space, request.currentUser)) {
+        return sendApiError(reply, 404, "not_found", `Path not found: ${query.path}`);
+      }
+
+      if (rest.length === 0) {
+        return { entry: spaceToFsEntry(space), space };
+      }
+
+      const includeUnpublished = canWriteSpace(space, request.currentUser);
+      const resolved = await repos.nodes.resolvePathInSpace(space.id, space.slug, rest, { includeUnpublished });
+      if (!resolved) {
+        return sendApiError(reply, 404, "not_found", `Path not found: ${query.path}`);
+      }
+
+      const asset = resolved.node.assetId ? await repos.assets.getAssetById(resolved.node.assetId) : undefined;
+      return {
+        entry: nodeToFsEntry(space, resolved.node, resolved.path),
+        ...(asset ? { asset } : {})
+      };
+    });
+
+    // GET /api/fs/read?path=/...
+    app.get<{ Querystring: unknown }>("/read", { preHandler: app.authenticate }, async (request, reply) => {
+      const query = fsPathQuerySchema.parse(request.query);
+      const segments = splitFsPath(query.path);
+      if (segments.length < 2) {
+        return sendApiError(reply, 400, "invalid_path", "Provide a path to a document or asset");
+      }
+
+      const [spaceSlug, ...rest] = segments;
+      const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+      if (!space || !canReadSpace(space, request.currentUser)) {
+        return sendApiError(reply, 404, "not_found", `Path not found: ${query.path}`);
+      }
+
+      const includeUnpublished = canWriteSpace(space, request.currentUser);
+      const resolved = await repos.nodes.resolvePathInSpace(space.id, space.slug, rest, { includeUnpublished });
+      if (!resolved) {
+        return sendApiError(reply, 404, "not_found", `Path not found: ${query.path}`);
+      }
+
+      if (resolved.node.kind === "doc" && resolved.node.docId) {
+        const document = await repos.documents.getDocumentById(resolved.node.docId);
+        if (!document) {
+          return sendApiError(reply, 404, "document_not_found", "Document not found");
+        }
+        return {
+          kind: "doc",
+          path: resolved.path,
+          node: resolved.node,
+          document
+        };
+      }
+
+      if (resolved.node.kind === "asset" && resolved.node.assetId) {
+        const asset = await repos.assets.getAssetById(resolved.node.assetId);
+        if (!asset) {
+          return sendApiError(reply, 404, "asset_not_found", "Asset not found");
+        }
+        return {
+          kind: "asset",
+          path: resolved.path,
+          node: resolved.node,
+          asset
+        };
+      }
+
+      return sendApiError(reply, 400, "is_directory", `Path is a folder, not a readable file: ${resolved.path}`);
+    });
+
+    // POST /api/fs/mkdir
+    app.post<{ Body: unknown }>("/mkdir", { preHandler: app.authenticate }, async (request, reply) => {
+      const input = fsMkdirBodySchema.parse(request.body);
+      const segments = splitFsPath(input.path);
+      if (segments.length < 2) {
+        return sendApiError(reply, 400, "invalid_path", "Specify /<space>/<folder-path>");
+      }
+
+      const [spaceSlug, ...rest] = segments;
+      const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+      if (!space) {
+        return sendApiError(reply, 404, "space_not_found", `Space not found: ${spaceSlug}`);
+      }
+      if (!canWriteSpace(space, request.currentUser)) {
+        return sendApiError(reply, 403, "forbidden", "You do not have permission to write to this space");
+      }
+
+      const leafName = normalizeNodeName(rest[rest.length - 1]);
+      if (!leafName) {
+        return sendApiError(reply, 400, "invalid_name", "Invalid directory name");
+      }
+
+      const parentSegments = rest.slice(0, -1);
+      const parentId = await ensureParentPath(space, parentSegments, request.currentUser!.id, Boolean(input.parents));
+
+      // parents=true 时如果目标目录已存在则幂等返回
+      const existing = await repos.nodes.resolvePathInSpace(space.id, space.slug, rest, { includeUnpublished: true });
+      if (existing) {
+        if (input.parents && existing.node.kind === "folder") {
+          return {
+            path: existing.path,
+            node: existing.node,
+            created: false
+          };
+        }
+        return sendApiError(reply, 409, "already_exists", `Path already exists: ${existing.path}`);
+      }
+
+      const node = await repos.nodes.createNode(
+        {
+          spaceId: space.id,
+          parentId,
+          kind: "folder",
+          name: leafName,
+          title: input.title ?? leafName
+        },
+        request.currentUser!.id
+      );
+
+      reply.code(201);
+      return {
+        path: `/${space.slug}/${[...parentSegments, node.name].join("/")}`,
+        node,
+        created: true
+      };
+    });
+
+    // PUT /api/fs/write
+    app.put<{ Body: unknown }>("/write", { preHandler: app.authenticate }, async (request, reply) => {
+      const input = fsWriteBodySchema.parse(request.body);
+      const segments = splitFsPath(input.path);
+      if (segments.length < 2) {
+        return sendApiError(reply, 400, "invalid_path", "Specify /<space>/<doc-path>");
+      }
+
+      const [spaceSlug, ...rest] = segments;
+      const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+      if (!space) {
+        return sendApiError(reply, 404, "space_not_found", `Space not found: ${spaceSlug}`);
+      }
+      if (!canWriteSpace(space, request.currentUser)) {
+        return sendApiError(reply, 403, "forbidden", "You do not have permission to write to this space");
+      }
+
+      const existing = await repos.nodes.resolvePathInSpace(space.id, space.slug, rest, { includeUnpublished: true });
+      if (existing) {
+        if (existing.node.kind !== "doc" || !existing.node.docId) {
+          return sendApiError(reply, 409, "not_a_document", `Path exists and is not a document: ${existing.path}`);
+        }
+
+        const updated = await repos.documents.updateDocument(existing.node.docId, {
+          title: input.title,
+          content: input.content,
+          contentFormat: input.contentFormat ?? "markdown",
+          richContent: input.richContent,
+          richSchemaVersion: input.richSchemaVersion,
+          excerpt: input.excerpt,
+          coverImageUrl: input.coverImageUrl,
+          tags: input.tags,
+          status: input.status
+        });
+
+        return {
+          path: existing.path,
+          node: existing.node,
+          document: updated,
+          created: false
+        };
+      }
+
+      const leafName = normalizeNodeName(rest[rest.length - 1]);
+      if (!leafName) {
+        return sendApiError(reply, 400, "invalid_name", "Invalid document name");
+      }
+      const parentSegments = rest.slice(0, -1);
+      const parentId = await ensureParentPath(space, parentSegments, request.currentUser!.id, Boolean(input.parents));
+
+      const node = await repos.nodes.createNode(
+        {
+          spaceId: space.id,
+          parentId,
+          kind: "doc",
+          name: leafName,
+          title: input.title ?? leafName,
+          content: input.content,
+          contentFormat: input.contentFormat ?? "markdown",
+          richContent: input.richContent,
+          richSchemaVersion: input.richSchemaVersion,
+          excerpt: input.excerpt,
+          coverImageUrl: input.coverImageUrl,
+          tags: input.tags,
+          status: input.status ?? "draft"
+        },
+        request.currentUser!.id
+      );
+
+      const document = node.docId ? await repos.documents.getDocumentById(node.docId) : null;
+      reply.code(201);
+      return {
+        path: `/${space.slug}/${[...parentSegments, node.name].join("/")}`,
+        node,
+        document,
+        created: true
+      };
+    });
+
+    // POST /api/fs/put?path=/<space>/...&parents=true
+    app.post<{ Querystring: { path?: string; parents?: string; title?: string } }>(
+      "/put",
+      { preHandler: app.authenticate },
+      async (request, reply) => {
+        if (!request.query.path) {
+          return sendApiError(reply, 400, "missing_path", "Query parameter path is required");
+        }
+        const segments = splitFsPath(request.query.path);
+        if (segments.length < 2) {
+          return sendApiError(reply, 400, "invalid_path", "Specify /<space>/<file-path>");
+        }
+
+        const [spaceSlug, ...rest] = segments;
+        const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+        if (!space) {
+          return sendApiError(reply, 404, "space_not_found", `Space not found: ${spaceSlug}`);
+        }
+        if (!canWriteSpace(space, request.currentUser)) {
+          return sendApiError(reply, 403, "forbidden", "You do not have permission to upload to this space");
+        }
+
+        const file = await request.file();
+        if (!file) {
+          return sendApiError(reply, 400, "missing_file", "Missing multipart file field");
+        }
+
+        const leafName = normalizeNodeName(rest[rest.length - 1]);
+        if (!leafName) {
+          return sendApiError(reply, 400, "invalid_name", "Invalid file name");
+        }
+
+        const existing = await repos.nodes.resolvePathInSpace(space.id, space.slug, rest, { includeUnpublished: true });
+        if (existing) {
+          return sendApiError(reply, 409, "already_exists", `Path already exists: ${existing.path}`);
+        }
+
+        const parentSegments = rest.slice(0, -1);
+        const parentId = await ensureParentPath(
+          space,
+          parentSegments,
+          request.currentUser!.id,
+          request.query.parents === "true"
+        );
+
+        const stored = await app.storage.putFile({
+          filename: file.filename || leafName,
+          contentType: file.mimetype,
+          stream: file.file,
+          prefix: "spaces"
+        });
+
+        const asset = await repos.assets.createAsset({
+          spaceId: space.id,
+          storageDriver: stored.driver,
+          bucket: stored.bucket,
+          objectKey: stored.key,
+          filename: file.filename || leafName,
+          mimeType: file.mimetype || "application/octet-stream",
+          sizeBytes: stored.sizeBytes,
+          sha256: stored.sha256,
+          createdBy: request.currentUser!.id
+        });
+
+        const node = await repos.nodes.createNode(
+          {
+            spaceId: space.id,
+            parentId,
+            kind: "asset",
+            name: leafName,
+            title: request.query.title?.trim() || file.filename || leafName,
+            assetId: asset.id
+          },
+          request.currentUser!.id
+        );
+
+        reply.code(201);
+        return {
+          path: `/${space.slug}/${[...parentSegments, node.name].join("/")}`,
+          node,
+          asset
+        };
+      }
+    );
+
+    // POST /api/fs/move
+    app.post<{ Body: unknown }>("/move", { preHandler: app.authenticate }, async (request, reply) => {
+      const input = fsMoveBodySchema.parse(request.body);
+      const srcSegments = splitFsPath(input.src);
+      const dstSegments = splitFsPath(input.dst);
+
+      if (srcSegments.length < 2 || dstSegments.length < 1) {
+        return sendApiError(reply, 400, "invalid_path", "Invalid source or destination path");
+      }
+
+      const [srcSpaceSlug, ...srcRest] = srcSegments;
+      const [dstSpaceSlug, ...dstRest] = dstSegments;
+
+      const srcSpace = await repos.spaces.getSpaceBySlug(srcSpaceSlug);
+      const dstSpace = await repos.spaces.getSpaceBySlug(dstSpaceSlug);
+      if (!srcSpace) {
+        return sendApiError(reply, 404, "space_not_found", `Source space not found: ${srcSpaceSlug}`);
+      }
+      if (!dstSpace) {
+        return sendApiError(reply, 404, "space_not_found", `Target space not found: ${dstSpaceSlug}`);
+      }
+      if (!canWriteSpace(srcSpace, request.currentUser) || !canWriteSpace(dstSpace, request.currentUser)) {
+        return sendApiError(reply, 403, "forbidden", "You do not have permission to move across these spaces");
+      }
+
+      const srcResolved = await repos.nodes.resolvePathInSpace(srcSpace.id, srcSpace.slug, srcRest, {
+        includeUnpublished: true
+      });
+      if (!srcResolved) {
+        return sendApiError(reply, 404, "not_found", `Source path not found: ${input.src}`);
+      }
+
+      let targetParentId: string | null = null;
+      let targetName = srcResolved.node.name;
+
+      if (dstRest.length === 0) {
+        // 移动到目标空间根目录，保持原名
+        targetParentId = null;
+      } else {
+        const dstResolved = await repos.nodes.resolvePathInSpace(dstSpace.id, dstSpace.slug, dstRest, {
+          includeUnpublished: true
+        });
+        if (dstResolved) {
+          // 目标路径已存在：若为 folder 或 doc，则移入其下并保持原名
+          if (dstResolved.node.kind === "asset") {
+            return sendApiError(reply, 409, "target_exists", `Destination is an existing asset: ${dstResolved.path}`);
+          }
+          targetParentId = dstResolved.node.id;
+        } else {
+          // 目标路径不存在：视作移动到父目录并改名为最后一段
+          const parentSegments = dstRest.slice(0, -1);
+          if (parentSegments.length > 0) {
+            const parentResolved = await repos.nodes.resolvePathInSpace(dstSpace.id, dstSpace.slug, parentSegments, {
+              includeUnpublished: true
+            });
+            if (!parentResolved) {
+              return sendApiError(reply, 404, "parent_not_found", `Destination parent not found`);
+            }
+            targetParentId = parentResolved.node.id;
+          }
+          targetName = normalizeNodeName(dstRest[dstRest.length - 1]);
+          if (!targetName) {
+            return sendApiError(reply, 400, "invalid_name", "Invalid target name");
+          }
+        }
+      }
+
+      const moved = await repos.nodes.updateNode(srcResolved.node.id, {
+        spaceId: dstSpace.id,
+        parentId: targetParentId,
+        name: targetName
+      });
+
+      const allDstNodes = await repos.nodes.listNodesBySpace(dstSpace.id, { includeUnpublished: true });
+      const pathMap = buildNodePathMap(dstSpace.slug, allDstNodes);
+      const newPath = moved ? (pathMap.get(moved.id) ?? `/${dstSpace.slug}/${moved.name}`) : input.dst;
+
+      return {
+        node: moved,
+        path: newPath
+      };
+    });
+
+    // DELETE /api/fs/rm?path=/...&recursive=true|false
+    app.delete<{ Querystring: unknown }>("/rm", { preHandler: app.authenticate }, async (request, reply) => {
+      const query = fsRmQuerySchema.parse(request.query);
+      const segments = splitFsPath(query.path);
+      if (segments.length < 2) {
+        return sendApiError(reply, 400, "invalid_path", "Cannot remove root or space via fs/rm; use space delete");
+      }
+
+      const [spaceSlug, ...rest] = segments;
+      const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+      if (!space) {
+        return sendApiError(reply, 404, "space_not_found", `Space not found: ${spaceSlug}`);
+      }
+      if (!canWriteSpace(space, request.currentUser)) {
+        return sendApiError(reply, 403, "forbidden", "You do not have permission to delete in this space");
+      }
+
+      const resolved = await repos.nodes.resolvePathInSpace(space.id, space.slug, rest, { includeUnpublished: true });
+      if (!resolved) {
+        return sendApiError(reply, 404, "not_found", `Path not found: ${query.path}`);
+      }
+
+      const result = await repos.nodes.deleteNode(resolved.node.id, { recursive: query.recursive });
+      for (const key of result.deletedObjectKeys) {
+        await app.storage.deleteFile(key);
+      }
+
+      return { ok: result.deleted, path: resolved.path };
+    });
+  };
+}
+
+export const fsRoutes = createFsRoutes();

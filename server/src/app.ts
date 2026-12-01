@@ -8,10 +8,16 @@ import { authPlugin } from "./plugins/auth.js";
 import { dbPlugin } from "./plugins/db.js";
 import { serveClientPlugin } from "./plugins/serve-client.js";
 import { storagePlugin } from "./plugins/storage.js";
+import { assetRoutes } from "./routes/assets.js";
 import { authRoutes } from "./routes/auth.js";
+import { documentRoutes } from "./routes/documents.js";
 import { folderRoutes } from "./routes/folders.js";
+import { fsRoutes } from "./routes/fs.js";
+import { nodeRoutes } from "./routes/nodes.js";
 import { noteRoutes } from "./routes/notes.js";
 import { postRoutes } from "./routes/posts.js";
+import { publicRoutes } from "./routes/public.js";
+import { spaceRoutes } from "./routes/spaces.js";
 import { textCardRoutes } from "./routes/text-cards.js";
 import { uploadRoutes } from "./routes/upload.js";
 
@@ -57,6 +63,12 @@ export async function buildApp() {
   });
 
   await app.register(authRoutes, { prefix: "/api/auth" });
+  await app.register(spaceRoutes, { prefix: "/api/spaces" });
+  await app.register(nodeRoutes, { prefix: "/api/nodes" });
+  await app.register(documentRoutes, { prefix: "/api/documents" });
+  await app.register(assetRoutes, { prefix: "/api/assets" });
+  await app.register(fsRoutes, { prefix: "/api/fs" });
+  await app.register(publicRoutes, { prefix: "/api/public" });
   await app.register(folderRoutes, { prefix: "/api/folders" });
   await app.register(noteRoutes, { prefix: "/api/notes" });
   await app.register(textCardRoutes, { prefix: "/api/text-cards" });

@@ -9,6 +9,7 @@
     "start": "node dist/index.js",
     "test": "tsx --test src/**/*.test.ts",
     "reset-password": "tsx --env-file=../.env src/scripts/reset-password.ts",
+    "migrate-spaces": "tsx --env-file=../.env src/scripts/migrate-posts-to-spaces.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

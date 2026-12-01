@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createWriteStream } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdir, stat, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
-import type { Readable } from "node:stream";
+import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
   CreateBucketCommand,
+  DeleteObjectCommand,
+  GetObjectCommand,
   HeadBucketCommand,
   S3Client,
   type PutObjectCommandInput
@@ -19,12 +21,23 @@ export interface PutFileInput {
   filename: string;
   contentType?: string;
   stream: Readable;
+  /** 对象键前缀；空间资产使用 "spaces"，受控访问不走公开静态托管 */
+  prefix?: string;
 }
 
 export interface StoredFile {
+  driver: "local" | "minio";
   bucket: string;
   key: string;
   url: string;
+  sizeBytes: number;
+  sha256: string;
+}
+
+export interface GetFileResult {
+  stream: Readable;
+  contentType?: string;
+  sizeBytes?: number;
 }
 
 function cleanFilename(filename: string) {
@@ -45,6 +58,30 @@ function isInsideDirectory(parent: string, child: string) {
   return path === "" || (!path.startsWith("..") && !isAbsolute(path));
 }
 
+function createMeterTransform() {
+  const hash = createHash("sha256");
+  let sizeBytes = 0;
+
+  const transform = new Transform({
+    transform(chunk: Buffer | string, _encoding, callback) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      sizeBytes += buf.length;
+      hash.update(buf);
+      callback(null, buf);
+    }
+  });
+
+  return {
+    transform,
+    getStats() {
+      return {
+        sizeBytes,
+        sha256: hash.digest("hex")
+      };
+    }
+  };
+}
+
 export const storagePlugin = fp(async (app) => {
   if (config.storage.driver === "local") {
     const uploadRoot = resolve(config.storage.uploadDir);
@@ -56,25 +93,57 @@ export const storagePlugin = fp(async (app) => {
     await app.register(fastifyStatic, {
       root: uploadRoot,
       prefix: publicPath,
-      decorateReply: false
+      decorateReply: false,
+      // 空间资产统一存放于 spaces/ 前缀下，禁止绕过鉴权走静态直链
+      allowedPath: (pathName) => !pathName.startsWith("/spaces/") && pathName !== "/spaces"
     });
 
     app.decorate("storage", {
       async putFile(input: PutFileInput): Promise<StoredFile> {
-        const key = createObjectKey(input.filename, "");
+        const key = createObjectKey(input.filename, input.prefix ?? "");
         const destination = resolve(uploadRoot, key);
         if (!isInsideDirectory(uploadRoot, destination)) {
           throw new Error("Invalid upload destination");
         }
 
         await mkdir(dirname(destination), { recursive: true });
-        await pipeline(input.stream, createWriteStream(destination));
+        const meter = createMeterTransform();
+        await pipeline(input.stream, meter.transform, createWriteStream(destination));
+        const { sizeBytes, sha256 } = meter.getStats();
 
         return {
+          driver: "local",
           bucket: "local",
           key,
-          url: `${config.storage.publicPath.replace(/\/$/, "")}/${key}`
+          url: `${config.storage.publicPath.replace(/\/$/, "")}/${key}`,
+          sizeBytes,
+          sha256
         };
+      },
+      async getFileStream(key: string): Promise<GetFileResult | null> {
+        const target = resolve(uploadRoot, key);
+        if (!isInsideDirectory(uploadRoot, target)) {
+          return null;
+        }
+        try {
+          const info = await stat(target);
+          if (!info.isFile()) {
+            return null;
+          }
+          return {
+            stream: createReadStream(target),
+            sizeBytes: info.size
+          };
+        } catch {
+          return null;
+        }
+      },
+      async deleteFile(key: string): Promise<void> {
+        const target = resolve(uploadRoot, key);
+        if (!isInsideDirectory(uploadRoot, target)) {
+          return;
+        }
+        await unlink(target).catch(() => undefined);
       },
       async check() {
         return { ok: true as const, driver: "local" as const };
@@ -109,11 +178,14 @@ export const storagePlugin = fp(async (app) => {
   app.decorate("storage", {
     async putFile(input: PutFileInput): Promise<StoredFile> {
       await ensureBucket();
-      const key = createObjectKey(input.filename);
+      const key = createObjectKey(input.filename, input.prefix ?? "uploads");
+      const meter = createMeterTransform();
+      input.stream.pipe(meter.transform);
+
       const uploadInput: PutObjectCommandInput = {
         Bucket: config.minio.bucket,
         Key: key,
-        Body: input.stream,
+        Body: meter.transform,
         ContentType: input.contentType ?? "application/octet-stream"
       };
 
@@ -124,11 +196,50 @@ export const storagePlugin = fp(async (app) => {
         partSize: Math.max(config.upload.chunkSizeMb, 5) * 1024 * 1024
       }).done();
 
+      const { sizeBytes, sha256 } = meter.getStats();
+
       return {
+        driver: "minio",
         bucket: config.minio.bucket,
         key,
-        url: `${endpoint}/${config.minio.bucket}/${key}`
+        url: `${endpoint}/${config.minio.bucket}/${key}`,
+        sizeBytes,
+        sha256
       };
+    },
+    async getFileStream(key: string): Promise<GetFileResult | null> {
+      try {
+        await ensureBucket();
+        const res = await s3.send(
+          new GetObjectCommand({
+            Bucket: config.minio.bucket,
+            Key: key
+          })
+        );
+        if (!res.Body) {
+          return null;
+        }
+        return {
+          stream: res.Body as Readable,
+          contentType: res.ContentType,
+          sizeBytes: res.ContentLength
+        };
+      } catch {
+        return null;
+      }
+    },
+    async deleteFile(key: string): Promise<void> {
+      try {
+        await ensureBucket();
+        await s3.send(
+          new DeleteObjectCommand({
+            Bucket: config.minio.bucket,
+            Key: key
+          })
+        );
+      } catch {
+        // Ignore missing object on delete
+      }
     },
     async check() {
       try {
