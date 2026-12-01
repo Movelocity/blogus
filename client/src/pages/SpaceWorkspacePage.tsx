@@ -5,6 +5,7 @@ import {
   CaretDownIcon,
   CaretRightIcon,
   CopyIcon,
+  DotsThreeIcon,
   DownloadSimpleIcon,
   EyeIcon,
   FileIcon,
@@ -18,7 +19,8 @@ import {
   PencilSimpleIcon,
   PlusIcon,
   TrashIcon,
-  UploadSimpleIcon
+  UploadSimpleIcon,
+  XIcon
 } from "@phosphor-icons/react";
 import type {
   CurrentUser,
@@ -87,11 +89,9 @@ function TreeBranch({
   expandedIds,
   canEdit,
   onToggleExpand,
-  onCreateChildDoc,
-  onCreateChildFolder,
-  onUploadToNode,
-  onRenameNode,
-  onDeleteNode,
+  onSelectNode,
+  onOpenCreate,
+  onOpenActions,
   depth = 0
 }: {
   items: SpaceNodeTreeItem[];
@@ -99,11 +99,9 @@ function TreeBranch({
   expandedIds: Set<string>;
   canEdit: boolean;
   onToggleExpand: (id: string) => void;
-  onCreateChildDoc: (parentId: string) => void;
-  onCreateChildFolder: (parentId: string) => void;
-  onUploadToNode: (parentId: string) => void;
-  onRenameNode: (node: SpaceNodeTreeItem) => void;
-  onDeleteNode: (node: SpaceNodeTreeItem) => void;
+  onSelectNode: () => void;
+  onOpenCreate: (parent: { id: string; title: string }) => void;
+  onOpenActions: (node: SpaceNodeTreeItem) => void;
   depth?: number;
 }) {
   return (
@@ -115,77 +113,66 @@ function TreeBranch({
         return (
           <li key={item.id}>
             <div
-              className={`group flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm transition ${
+              className={`group flex items-center gap-1 rounded-lg py-1.5 pr-1.5 text-sm transition md:py-1 ${
                 isActive
                   ? "bg-accent/15 font-medium text-accent"
                   : "text-foreground/85 hover:bg-muted/60 hover:text-foreground"
               }`}
-              style={{ paddingLeft: `${depth * 14 + 8}px` }}
+              style={{ paddingLeft: `${depth * 14 + 6}px` }}
             >
               <button
                 type="button"
                 onClick={() => onToggleExpand(item.id)}
-                className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted ${
+                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted md:h-5 md:w-5 ${
                   item.children.length === 0 ? "invisible" : ""
                 }`}
                 aria-label={isExpanded ? "折叠" : "展开"}
               >
-                {isExpanded ? <CaretDownIcon className="h-3 w-3" /> : <CaretRightIcon className="h-3 w-3" />}
+                {isExpanded ? <CaretDownIcon className="h-3.5 w-3.5 md:h-3 md:w-3" /> : <CaretRightIcon className="h-3.5 w-3.5 md:h-3 md:w-3" />}
               </button>
 
               <Link
                 to={buildSpaceDocHref(item.path)}
-                className="flex min-w-0 flex-1 items-center gap-1.5 truncate"
+                onClick={onSelectNode}
+                className="flex min-w-0 flex-1 items-center gap-1.5 truncate py-1"
               >
                 <NodeIcon node={item} />
                 <span className="truncate">{item.title}</span>
               </Link>
 
               {canEdit && (
-                <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+                <div
+                  className={`flex shrink-0 items-center gap-0.5 transition-opacity ${
+                    isActive
+                      ? "opacity-100"
+                      : "opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100"
+                  }`}
+                >
                   {canContain && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => onCreateChildDoc(item.id)}
-                        title="新建子文档"
-                        className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                      >
-                        <PlusIcon className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onCreateChildFolder(item.id)}
-                        title="新建子目录"
-                        className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                      >
-                        <FolderPlusIcon className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onUploadToNode(item.id)}
-                        title="上传文件到此位置"
-                        className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
-                      >
-                        <UploadSimpleIcon className="h-3.5 w-3.5" />
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenCreate({ id: item.id, title: item.title });
+                      }}
+                      title="在此新建"
+                      aria-label={`在 ${item.title} 下新建`}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground md:h-6 md:w-6"
+                    >
+                      <PlusIcon className="h-4 w-4 md:h-3.5 md:w-3.5" />
+                    </button>
                   )}
                   <button
                     type="button"
-                    onClick={() => onRenameNode(item)}
-                    title="重命名"
-                    className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenActions(item);
+                    }}
+                    title="更多操作"
+                    aria-label={`${item.title} 更多操作`}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground md:h-6 md:w-6"
                   >
-                    <PencilSimpleIcon className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteNode(item)}
-                    title="删除"
-                    className="rounded p-1 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
-                  >
-                    <TrashIcon className="h-3.5 w-3.5" />
+                    <DotsThreeIcon className="h-4 w-4" weight="bold" />
                   </button>
                 </div>
               )}
@@ -198,11 +185,9 @@ function TreeBranch({
                 expandedIds={expandedIds}
                 canEdit={canEdit}
                 onToggleExpand={onToggleExpand}
-                onCreateChildDoc={onCreateChildDoc}
-                onCreateChildFolder={onCreateChildFolder}
-                onUploadToNode={onUploadToNode}
-                onRenameNode={onRenameNode}
-                onDeleteNode={onDeleteNode}
+                onSelectNode={onSelectNode}
+                onOpenCreate={onOpenCreate}
+                onOpenActions={onOpenActions}
                 depth={depth + 1}
               />
             )}
@@ -230,9 +215,32 @@ export function SpaceWorkspacePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true
+  );
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [treeFilter, setTreeFilter] = useState("");
+
+  // 新建弹窗与节点更多操作弹窗
+  const [createDialog, setCreateDialog] = useState<{
+    parentId: string | null;
+    parentTitle?: string;
+    step: "choose" | "doc" | "folder";
+    title: string;
+    submitting?: boolean;
+  } | null>(null);
+  const [actionDialog, setActionDialog] = useState<{
+    node: SpaceNodeTreeItem;
+    mode: "menu" | "rename";
+    renameValue: string;
+    submitting?: boolean;
+  } | null>(null);
+
+  const closeMobileSidebar = useCallback(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 768) {
+      setSidebarOpen(false);
+    }
+  }, []);
 
   // 文档编辑态
   const [editing, setEditing] = useState(false);
@@ -309,6 +317,18 @@ export function SpaceWorkspacePage() {
   useEffect(() => {
     if (analysis?.hasMath) preloadKaTeX();
   }, [analysis]);
+
+  useEffect(() => {
+    if (!createDialog && !actionDialog) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setCreateDialog((prev) => (prev?.submitting ? prev : null));
+        setActionDialog((prev) => (prev?.submitting ? prev : null));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [createDialog, actionDialog]);
 
   const enterEditMode = (mode?: DocumentContentFormat) => {
     if (!doc) return;
@@ -404,25 +424,42 @@ export function SpaceWorkspacePage() {
     }
   };
 
-  const handleCreateNode = async (kind: "doc" | "folder", parentId: string | null) => {
-    if (!space) return;
-    const promptText = kind === "doc" ? "请输入新文档标题：" : "请输入新目录名称：";
-    const title = window.prompt(promptText);
-    if (!title?.trim()) return;
+  const openCreateDialog = (
+    parent: { id: string | null; title?: string },
+    initialStep: "choose" | "doc" | "folder" = "choose"
+  ) => {
+    setCreateDialog({
+      parentId: parent.id,
+      parentTitle: parent.title,
+      step: initialStep,
+      title: ""
+    });
+  };
 
+  const handleSubmitCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!space || !createDialog || createDialog.step === "choose") return;
+    const trimmed = createDialog.title.trim();
+    if (!trimmed) {
+      notify(createDialog.step === "doc" ? "请输入文档标题" : "请输入文件夹名称", "error");
+      return;
+    }
+
+    const kind = createDialog.step;
+    const parentId = createDialog.parentId;
+    setCreateDialog((prev) => (prev ? { ...prev, submitting: true } : null));
     try {
       const res = await createSpaceNode({
         spaceId: space.id,
         parentId,
         kind,
-        title: title.trim()
+        title: trimmed
       });
       const treeRes = await getSpaceTree(space.slug);
       setTree(treeRes.tree);
       if (parentId) {
         setExpandedIds((prev) => new Set(prev).add(parentId));
       }
-      // 找到新节点路径并跳转
       const findPath = (items: SpaceNodeTreeItem[]): string | null => {
         for (const item of items) {
           if (item.id === res.node.id) return item.path;
@@ -432,11 +469,14 @@ export function SpaceWorkspacePage() {
         return null;
       };
       const targetPath = findPath(treeRes.tree);
-      notify(`已创建${kind === "doc" ? "文档" : "目录"}「${res.node.title}」`, "success");
+      setCreateDialog(null);
+      closeMobileSidebar();
+      notify(`已创建${kind === "doc" ? "文档" : "文件夹"}「${res.node.title}」`, "success");
       if (targetPath) {
         navigate(buildSpaceDocHref(targetPath));
       }
     } catch (cause) {
+      setCreateDialog((prev) => (prev ? { ...prev, submitting: false } : null));
       notify(cause instanceof Error ? cause.message : "创建失败", "error");
     }
   };
@@ -461,6 +501,7 @@ export function SpaceWorkspacePage() {
       if (uploadTargetParentRef.current) {
         setExpandedIds((prev) => new Set(prev).add(uploadTargetParentRef.current!));
       }
+      closeMobileSidebar();
       notify(`已上传「${res.asset.filename}」`, "success");
       if (res.node) {
         const findPath = (items: SpaceNodeTreeItem[]): string | null => {
@@ -479,14 +520,26 @@ export function SpaceWorkspacePage() {
     }
   };
 
-  const handleRenameNode = async (target: SpaceNodeTreeItem) => {
-    const nextTitle = window.prompt("请输入新名称：", target.title);
-    if (!nextTitle?.trim() || nextTitle.trim() === target.title) return;
+  const handleSubmitRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!actionDialog) return;
+    const nextTitle = actionDialog.renameValue.trim();
+    if (!nextTitle) {
+      notify("名称不能为空", "error");
+      return;
+    }
+    if (nextTitle === actionDialog.node.title) {
+      setActionDialog(null);
+      return;
+    }
+    setActionDialog((prev) => (prev ? { ...prev, submitting: true } : null));
     try {
-      await updateSpaceNode(target.id, { title: nextTitle.trim() });
+      await updateSpaceNode(actionDialog.node.id, { title: nextTitle });
+      setActionDialog(null);
       await loadWorkspace();
       notify("已重命名", "success");
     } catch (cause) {
+      setActionDialog((prev) => (prev ? { ...prev, submitting: false } : null));
       notify(cause instanceof Error ? cause.message : "重命名失败", "error");
     }
   };
@@ -497,10 +550,12 @@ export function SpaceWorkspacePage() {
       ? `「${target.title}」包含子节点，确定递归删除整个子树吗？此操作不可恢复。`
       : `确定删除「${target.title}」吗？`;
     if (!window.confirm(msg)) return;
+    setActionDialog(null);
     try {
       await deleteSpaceNode(target.id, hasKids);
       notify(`已删除「${target.title}」`, "success");
       if (target.path === currentPath) {
+        closeMobileSidebar();
         navigate(`/spaces/${spaceSlug}`);
       } else {
         await loadWorkspace();
@@ -572,10 +627,21 @@ export function SpaceWorkspacePage() {
         onChange={(e) => void handleFileSelected(e)}
       />
 
-      {/* 左侧飞书式文档树边栏 */}
+      {/* 移动端抽屉遮罩 */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/45 backdrop-blur-[1px] md:hidden"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* 左侧飞书式文档树边栏（桌面端分栏 / 移动端抽屉） */}
       <aside
-        className={`flex shrink-0 flex-col border-r border-border bg-background/80 backdrop-blur-md transition-all ${
-          sidebarOpen ? "w-72" : "w-0 overflow-hidden border-r-0"
+        className={`fixed inset-y-0 left-0 z-40 flex w-[82vw] max-w-xs shrink-0 flex-col border-r border-border bg-background/95 shadow-2xl backdrop-blur-md transition-transform duration-200 md:static md:z-auto md:max-w-none md:bg-background/80 md:shadow-none md:transition-all ${
+          sidebarOpen
+            ? "translate-x-0 md:w-72"
+            : "-translate-x-full md:w-0 md:translate-x-0 md:overflow-hidden md:border-r-0"
         }`}
       >
         <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-3">
@@ -587,10 +653,23 @@ export function SpaceWorkspacePage() {
             <ArrowLeftIcon className="h-4 w-4" />
           </Link>
 
-          <Link to={`/spaces/${spaceSlug}`} className="flex min-w-0 flex-1 items-center gap-2">
+          <Link
+            to={`/spaces/${spaceSlug}`}
+            onClick={closeMobileSidebar}
+            className="flex min-w-0 flex-1 items-center gap-2"
+          >
             {space?.icon && <span className="text-base">{space.icon}</span>}
             <span className="truncate text-sm font-semibold text-foreground">{space?.name}</span>
           </Link>
+
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground md:hidden"
+            aria-label="关闭目录"
+          >
+            <XIcon className="h-4 w-4" />
+          </button>
         </div>
 
         <div className="flex items-center gap-1.5 border-b border-border/60 px-3 py-2">
@@ -599,35 +678,18 @@ export function SpaceWorkspacePage() {
             value={treeFilter}
             onChange={(e) => setTreeFilter(e.target.value)}
             placeholder="筛选目录..."
-            className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background/60 px-2.5 text-xs outline-none focus:border-accent"
+            className="h-9 min-w-0 flex-1 rounded-md border border-border bg-background/60 px-2.5 text-sm outline-none focus:border-accent md:h-8 md:text-xs"
           />
           {canEdit && (
-            <>
-              <button
-                type="button"
-                onClick={() => void handleCreateNode("doc", null)}
-                title="根目录新建文档"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border text-muted-foreground hover:border-accent hover:text-foreground"
-              >
-                <PlusIcon className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleCreateNode("folder", null)}
-                title="根目录新建文件夹"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border text-muted-foreground hover:border-accent hover:text-foreground"
-              >
-                <FolderPlusIcon className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => triggerUpload(null)}
-                title="根目录上传文件/图片"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border text-muted-foreground hover:border-accent hover:text-foreground"
-              >
-                <UploadSimpleIcon className="h-3.5 w-3.5" />
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => openCreateDialog({ id: null, title: space?.name })}
+              title="新建文档、文件夹或上传文件"
+              aria-label="新建"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground transition hover:border-accent hover:bg-muted/60 hover:text-foreground md:h-8 md:w-8"
+            >
+              <PlusIcon className="h-4 w-4" />
+            </button>
           )}
         </div>
 
@@ -648,11 +710,11 @@ export function SpaceWorkspacePage() {
                   return next;
                 })
               }
-              onCreateChildDoc={(parentId) => void handleCreateNode("doc", parentId)}
-              onCreateChildFolder={(parentId) => void handleCreateNode("folder", parentId)}
-              onUploadToNode={(parentId) => triggerUpload(parentId)}
-              onRenameNode={(item) => void handleRenameNode(item)}
-              onDeleteNode={(item) => void handleDeleteNode(item)}
+              onSelectNode={closeMobileSidebar}
+              onOpenCreate={(parent) => openCreateDialog(parent)}
+              onOpenActions={(item) =>
+                setActionDialog({ node: item, mode: "menu", renameValue: item.title })
+              }
             />
           )}
         </nav>
@@ -847,10 +909,10 @@ export function SpaceWorkspacePage() {
               )}
             </div>
           ) : doc ? (
-            <div className="mx-auto flex w-full max-w-[1100px] gap-10 px-6 py-8 md:px-10">
+            <div className="mx-auto flex w-full max-w-[1100px] gap-10 px-4 py-6 md:px-10 md:py-8">
               <article className="min-w-0 flex-1">
                 <header className="mb-8 border-b border-border/70 pb-6">
-                  <h1 className="m-0 text-3xl font-semibold tracking-tight text-foreground md:text-4xl">
+                  <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground md:text-4xl">
                     {doc.title}
                   </h1>
                   <div className="mt-3 flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
@@ -989,7 +1051,9 @@ export function SpaceWorkspacePage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => void handleCreateNode("doc", node?.id ?? null)}
+                      onClick={() =>
+                        openCreateDialog({ id: node?.id ?? null, title: node?.title ?? space?.name }, "doc")
+                      }
                       className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground"
                     >
                       <PlusIcon className="h-4 w-4" />
@@ -997,11 +1061,13 @@ export function SpaceWorkspacePage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => void handleCreateNode("folder", node?.id ?? null)}
+                      onClick={() =>
+                        openCreateDialog({ id: node?.id ?? null, title: node?.title ?? space?.name }, "folder")
+                      }
                       className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-xs text-foreground hover:border-accent"
                     >
                       <FolderPlusIcon className="h-4 w-4" />
-                      新建目录
+                      新建文件夹
                     </button>
                     <button
                       type="button"
@@ -1044,6 +1110,229 @@ export function SpaceWorkspacePage() {
           )}
         </main>
       </div>
+
+      {/* 新建类型选择 / 输入弹窗（移动端底部弹出，桌面端居中） */}
+      {createDialog && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
+          onClick={() => !createDialog.submitting && setCreateDialog(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="新建内容"
+            className="w-full max-w-md rounded-t-2xl border border-border bg-background p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:pb-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="m-0 text-base font-semibold text-foreground">
+                  {createDialog.step === "choose"
+                    ? "新建内容"
+                    : createDialog.step === "doc"
+                      ? "新建文档"
+                      : "新建文件夹"}
+                </h2>
+                <p className="m-0 mt-0.5 truncate text-xs text-muted-foreground">
+                  位置：{createDialog.parentId ? createDialog.parentTitle || "当前节点" : `${space?.name ?? "空间"}（根目录）`}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={createDialog.submitting}
+                onClick={() => setCreateDialog(null)}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+                aria-label="关闭"
+              >
+                <XIcon className="h-4 w-4" />
+              </button>
+            </div>
+
+            {createDialog.step === "choose" ? (
+              <div className="grid gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setCreateDialog((prev) => (prev ? { ...prev, step: "doc" } : null))}
+                  className="flex items-center gap-3.5 rounded-xl border border-border bg-card/50 px-4 py-3.5 text-left transition hover:border-accent hover:bg-muted/40 active:scale-[0.99]"
+                >
+                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
+                    <FileTextIcon className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-foreground">新建文档</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">支持 Markdown 与富文本双视图编辑</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setCreateDialog((prev) => (prev ? { ...prev, step: "folder" } : null))}
+                  className="flex items-center gap-3.5 rounded-xl border border-border bg-card/50 px-4 py-3.5 text-left transition hover:border-accent hover:bg-muted/40 active:scale-[0.99]"
+                >
+                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-500">
+                    <FolderPlusIcon className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-foreground">新建文件夹</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">用于分组管理文档与附件</div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pid = createDialog.parentId;
+                    setCreateDialog(null);
+                    triggerUpload(pid);
+                  }}
+                  className="flex items-center gap-3.5 rounded-xl border border-border bg-card/50 px-4 py-3.5 text-left transition hover:border-accent hover:bg-muted/40 active:scale-[0.99]"
+                >
+                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-500">
+                    <UploadSimpleIcon className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-foreground">上传文件 / 图片</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">上传附件并挂载到目录树中</div>
+                  </div>
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={(e) => void handleSubmitCreate(e)} className="space-y-4">
+                <input
+                  autoFocus
+                  type="text"
+                  value={createDialog.title}
+                  onChange={(e) =>
+                    setCreateDialog((prev) => (prev ? { ...prev, title: e.target.value } : null))
+                  }
+                  placeholder={createDialog.step === "doc" ? "请输入文档标题..." : "请输入文件夹名称..."}
+                  className="h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm text-foreground outline-none focus:border-accent"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={createDialog.submitting}
+                    onClick={() =>
+                      setCreateDialog((prev) => (prev ? { ...prev, step: "choose", title: "" } : null))
+                    }
+                    className="h-10 rounded-xl border border-border px-4 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    返回选择
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={createDialog.submitting || !createDialog.title.trim()}
+                    className="h-10 rounded-xl bg-primary px-5 text-xs font-medium text-primary-foreground disabled:opacity-50"
+                  >
+                    {createDialog.submitting ? "创建中..." : "确定创建"}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 节点更多操作 / 重命名弹窗（适配移动端触控） */}
+      {actionDialog && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
+          onClick={() => !actionDialog.submitting && setActionDialog(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="节点操作"
+            className="w-full max-w-sm rounded-t-2xl border border-border bg-background p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:pb-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <NodeIcon node={actionDialog.node} />
+                <h2 className="m-0 truncate text-sm font-semibold text-foreground">
+                  {actionDialog.mode === "rename" ? "重命名" : actionDialog.node.title}
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={actionDialog.submitting}
+                onClick={() => setActionDialog(null)}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+                aria-label="关闭"
+              >
+                <XIcon className="h-4 w-4" />
+              </button>
+            </div>
+
+            {actionDialog.mode === "menu" ? (
+              <div className="grid gap-2">
+                {actionDialog.node.kind !== "asset" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = actionDialog.node;
+                      setActionDialog(null);
+                      openCreateDialog({ id: target.id, title: target.title });
+                    }}
+                    className="flex h-11 items-center gap-3 rounded-xl border border-border bg-card/50 px-3.5 text-sm text-foreground transition hover:border-accent hover:bg-muted/40"
+                  >
+                    <PlusIcon className="h-4 w-4 text-muted-foreground" />
+                    在此新建内容
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActionDialog((prev) => (prev ? { ...prev, mode: "rename" } : null))
+                  }
+                  className="flex h-11 items-center gap-3 rounded-xl border border-border bg-card/50 px-3.5 text-sm text-foreground transition hover:border-accent hover:bg-muted/40"
+                >
+                  <PencilSimpleIcon className="h-4 w-4 text-muted-foreground" />
+                  重命名
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteNode(actionDialog.node)}
+                  className="flex h-11 items-center gap-3 rounded-xl border border-destructive/30 bg-destructive/5 px-3.5 text-sm text-destructive transition hover:bg-destructive/15"
+                >
+                  <TrashIcon className="h-4 w-4" />
+                  删除
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={(e) => void handleSubmitRename(e)} className="space-y-4">
+                <input
+                  autoFocus
+                  type="text"
+                  value={actionDialog.renameValue}
+                  onChange={(e) =>
+                    setActionDialog((prev) => (prev ? { ...prev, renameValue: e.target.value } : null))
+                  }
+                  placeholder="请输入新名称..."
+                  className="h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm text-foreground outline-none focus:border-accent"
+                />
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={actionDialog.submitting}
+                    onClick={() => setActionDialog(null)}
+                    className="h-10 rounded-xl border border-border px-4 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={actionDialog.submitting || !actionDialog.renameValue.trim()}
+                    className="h-10 rounded-xl bg-primary px-5 text-xs font-medium text-primary-foreground disabled:opacity-50"
+                  >
+                    {actionDialog.submitting ? "保存中..." : "保存"}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
 
       <LinkCardDialog
         open={linkCardOpen}
