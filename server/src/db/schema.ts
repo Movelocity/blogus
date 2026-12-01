@@ -58,55 +58,6 @@ export const authSessions = pgTable(
 );
 
 
-export const folders = pgTable(
-  "folders",
-  {
-    id: uuid("id").defaultRandom().primaryKey(),
-    userId: uuid("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
-    parentId: uuid("parent_id").references((): AnyPgColumn => folders.id, { onDelete: "cascade" }),
-    name: varchar("name", { length: 120 }).notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull()
-  },
-  (table) => [uniqueIndex("folders_user_name_idx").on(table.userId, table.name)]
-);
-
-export const posts = pgTable("posts", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  title: varchar("title", { length: 240 }).notNull(),
-  slug: varchar("slug", { length: 260 }).notNull().unique(),
-  content: text("content").default("").notNull(),
-  excerpt: text("excerpt"),
-  coverImageUrl: text("cover_image_url"),
-  tags: text("tags").array(),
-  folderId: uuid("folder_id").references(() => folders.id, { onDelete: "set null" }),
-  status: varchar("status", { length: 24 }).default("draft").notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-  publishedAt: timestamp("published_at", { withTimezone: true })
-});
-
-export const postDateEvents = pgTable(
-  "post_date_events",
-  {
-    id: uuid("id").defaultRandom().primaryKey(),
-    postId: uuid("post_id")
-      .notNull()
-      .references(() => posts.id, { onDelete: "cascade" }),
-    eventDate: date("event_date", { mode: "date" }).notNull(),
-    title: varchar("title", { length: 240 }).notNull(),
-    slug: varchar("slug", { length: 260 }).notNull(),
-    publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
-  },
-  (table) => [
-    index("post_date_events_event_date_idx").on(table.eventDate),
-    index("post_date_events_post_id_idx").on(table.postId)
-  ]
-);
-
 export const notes = pgTable(
   "notes",
   {

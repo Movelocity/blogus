@@ -1,13 +1,4 @@
-import type {
-  ApiErrorResponse,
-  BlogFolder,
-  BlogPost,
-  BlogPostSummary,
-  CreatePostInput,
-  CurrentUser,
-  PostVisibility,
-  UpdatePostInput
-} from "@blogus/shared";
+import type { ApiErrorResponse, CurrentUser } from "@blogus/shared";
 
 export class SessionExpiredError extends Error {
   constructor() {
@@ -85,91 +76,6 @@ async function parseResponse<T>(response: Response): Promise<T> {
   }
 
   return response.json() as Promise<T>;
-}
-
-export function listPosts(options: { visibility?: PostVisibility } = {}) {
-  const params = new URLSearchParams();
-  if (options.visibility) {
-    params.set("visibility", options.visibility);
-  }
-
-  return request<{ posts: BlogPost[] }>(`/posts${params.size ? `?${params.toString()}` : ""}`);
-}
-
-/** 管理端列表：只返回摘要（不含正文），正文在选中文章时按 slug 单独获取 */
-export function listPostSummaries(options: { visibility?: PostVisibility } = {}) {
-  const params = new URLSearchParams({ fields: "summary" });
-  if (options.visibility) {
-    params.set("visibility", options.visibility);
-  }
-
-  return request<{ posts: BlogPostSummary[] }>(`/posts?${params.toString()}`);
-}
-
-export function getPostBySlug(slug: string, options: { visibility?: PostVisibility } = {}) {
-  const params = new URLSearchParams();
-  if (options.visibility) {
-    params.set("visibility", options.visibility);
-  }
-
-  return request<{ post: BlogPost }>(`/posts/${encodeURIComponent(slug)}${params.size ? `?${params.toString()}` : ""}`);
-}
-
-export interface CalendarPostSummary {
-  id: string;
-  title: string;
-  slug: string;
-  publishedAt: string;
-}
-
-export function getCalendarPosts(year: number, month: number) {
-  return request<{ index: Record<string, CalendarPostSummary[]> }>(
-    `/posts/calendar?year=${year}&month=${month}`
-  );
-}
-
-export function createPost(input: CreatePostInput) {
-  return request<{ post: BlogPost }>("/posts", {
-    method: "POST",
-    body: JSON.stringify(input)
-  });
-}
-
-export function updatePost(id: string, input: UpdatePostInput) {
-  return request<{ post: BlogPost }>(`/posts/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(input)
-  });
-}
-
-export function deletePost(id: string) {
-  return request<{ ok: true }>(`/posts/${id}`, {
-    method: "DELETE"
-  });
-}
-
-export function listFolders() {
-  return request<{ folders: BlogFolder[] }>("/folders");
-}
-
-export function createFolder(name: string) {
-  return request<{ folder: BlogFolder }>("/folders", {
-    method: "POST",
-    body: JSON.stringify({ name })
-  });
-}
-
-export function renameFolder(id: string, name: string) {
-  return request<{ folder: BlogFolder }>(`/folders/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify({ name })
-  });
-}
-
-export function deleteFolder(id: string) {
-  return request<{ ok: true }>(`/folders/${id}`, {
-    method: "DELETE"
-  });
 }
 
 export async function uploadFile(file: File) {

@@ -1,4 +1,4 @@
-import type { BlogPost } from "@blogus/shared";
+import type { SpaceDocument } from "@blogus/shared";
 
 const dateFormatter = new Intl.DateTimeFormat("zh-CN", {
   year: "numeric",
@@ -11,7 +11,7 @@ const monthFormatter = new Intl.DateTimeFormat("zh-CN", {
   month: "long"
 });
 
-export function getPostDate(post: Pick<BlogPost, "publishedAt" | "createdAt">) {
+export function getPostDate(post: Pick<SpaceDocument, "publishedAt" | "createdAt">) {
   return post.publishedAt ?? post.createdAt;
 }
 
@@ -44,7 +44,7 @@ export function estimateReadingMinutes(content: string) {
   return Math.max(1, Math.ceil((cjkCount + latinWordCount) / 500));
 }
 
-export function getPostSummary(post: BlogPost, maxLength = 120) {
+export function getPostSummary(post: Pick<SpaceDocument, "excerpt">, maxLength = 120) {
   const source = post.excerpt?.trim();
   if (!source) {
     return "这篇文章暂未设置摘要，打开后阅读全文。";
@@ -53,11 +53,6 @@ export function getPostSummary(post: BlogPost, maxLength = 120) {
   return source.length > maxLength ? `${source.slice(0, maxLength)}...` : source;
 }
 
-export function sortPostsByPublishedDate<T extends Pick<BlogPost, "publishedAt" | "createdAt">>(posts: T[]): T[] {
+export function sortPostsByPublishedDate<T extends Pick<SpaceDocument, "publishedAt" | "createdAt">>(posts: T[]): T[] {
   return [...posts].sort((left, right) => new Date(getPostDate(right)).getTime() - new Date(getPostDate(left)).getTime());
-}
-
-/** 文章分享链接：使用原始 slug，避免中文被 percent-encode。 */
-export function getPostShareUrl(slug: string) {
-  return `${window.location.origin}/posts/${slug}`;
 }

@@ -1,31 +1,3 @@
-export type PostStatus = "draft" | "published" | "archived";
-export type PostVisibility = "published" | "archived" | "draft" | "all";
-
-export interface BlogPost {
-  id: string;
-  title: string;
-  slug: string;
-  content: string;
-  excerpt?: string;
-  coverImageUrl?: string;
-  tags: string[];
-  folderId?: string;
-  status: PostStatus;
-  createdAt: string;
-  updatedAt: string;
-  publishedAt?: string;
-}
-
-/** 列表用的文章摘要：不含正文，管理端列表据此渲染，正文按需单独拉取 */
-export type BlogPostSummary = Omit<BlogPost, "content">;
-
-export interface BlogFolder {
-  id: string;
-  name: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
 export type NoteVisibility = "published" | "archived" | "all";
 
 export interface BlogNote {
@@ -73,26 +45,6 @@ export interface ApiErrorResponse {
     message: string;
     details?: unknown;
   };
-}
-
-export interface CreatePostInput {
-  title: string;
-  content?: string;
-  excerpt?: string;
-  coverImageUrl?: string;
-  tags?: string[];
-  folderId?: string | null;
-  status?: PostStatus;
-}
-
-export interface UpdatePostInput {
-  title?: string;
-  content?: string;
-  excerpt?: string;
-  coverImageUrl?: string;
-  tags?: string[];
-  folderId?: string | null;
-  status?: PostStatus;
 }
 
 export interface CurrentUser {

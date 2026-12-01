@@ -59,60 +59,6 @@ export async function ensureDatabaseSchema(client: postgres.Sql) {
     CREATE INDEX IF NOT EXISTS auth_sessions_user_id_idx ON auth_sessions(user_id)
   `;
   await client`
-    CREATE TABLE IF NOT EXISTS posts (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      title varchar(240) NOT NULL,
-      slug varchar(260) NOT NULL UNIQUE,
-      content text NOT NULL DEFAULT '',
-      excerpt text,
-      cover_image_url text,
-      tags text[],
-      status varchar(24) NOT NULL DEFAULT 'draft',
-      created_at timestamptz NOT NULL DEFAULT now(),
-      updated_at timestamptz NOT NULL DEFAULT now(),
-      published_at timestamptz
-    )
-  `;
-  await client`
-    ALTER TABLE posts ADD COLUMN IF NOT EXISTS cover_image_url text
-  `;
-  await client`
-    ALTER TABLE posts ADD COLUMN IF NOT EXISTS tags text[]
-  `;
-  await client`
-    CREATE TABLE IF NOT EXISTS folders (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      parent_id uuid REFERENCES folders(id) ON DELETE CASCADE,
-      name varchar(120) NOT NULL,
-      created_at timestamptz NOT NULL DEFAULT now(),
-      updated_at timestamptz NOT NULL DEFAULT now()
-    )
-  `;
-  await client`
-    CREATE UNIQUE INDEX IF NOT EXISTS folders_user_name_idx ON folders(user_id, name)
-  `;
-  await client`
-    ALTER TABLE posts ADD COLUMN IF NOT EXISTS folder_id uuid REFERENCES folders(id) ON DELETE SET NULL
-  `;
-  await client`
-    CREATE TABLE IF NOT EXISTS post_date_events (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      post_id uuid NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
-      event_date date NOT NULL,
-      title varchar(240) NOT NULL,
-      slug varchar(260) NOT NULL,
-      published_at timestamptz NOT NULL,
-      created_at timestamptz NOT NULL DEFAULT now()
-    )
-  `;
-  await client`
-    CREATE INDEX IF NOT EXISTS post_date_events_event_date_idx ON post_date_events(event_date)
-  `;
-  await client`
-    CREATE INDEX IF NOT EXISTS post_date_events_post_id_idx ON post_date_events(post_id)
-  `;
-  await client`
     CREATE TABLE IF NOT EXISTS notes (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -69,12 +69,13 @@ scripts/      部署相关脚本
 
 | 页面 | 说明 |
 | --- | --- |
-| `/` | 已发布文章列表，包含摘要、封面和标签 |
-| `/posts` | 全部文章归档，含发布时间和阅读时长 |
-| `/timeline` | 按日期浏览公开文章 |
-| `/posts/:slug` | 文章详情，可通过 slug 直接访问，支持一键复制 Markdown 原文 |
+| `/` | 首页展示页 |
+| `/spaces` | 知识库文档空间列表，支持按空间统一配置公开/私有权限 |
+| `/spaces/:spaceSlug/*` | 飞书式文档空间工作台：左侧树形目录（文档可挂子文档/图片/文件）、Markdown 与 Lexical 富文本双视图编辑 |
+| `/posts` | 跨公开空间的全部已发布文章归档与检索索引 |
+| `/timeline` | 跨公开空间的按日期浏览日历视图 |
 | `/notes` | 按日锚定的轻量笔记：公开页 + 登录管理（编辑器/归档/标签/日历筛选/搜索） |
-| `/admin` | 登录后管理文章：创建、编辑、预览、发布、撤回、删除 |
+| `/admin` | 登录后管理文档空间（创建、权限切换、删除与进入空间工作台） |
 | `/login` | 邮箱密码登录 |
 | `/tools/image-editor` | 浏览器本地图片编辑器；图片不会上传服务器 |
 | `/tools/rich-editor` | Lexical 富文本编辑器 POC；无需登录，草稿存浏览器 localStorage，登录后可上传图片/附件 |
@@ -89,7 +90,10 @@ scripts/      部署相关脚本
 | `blogus-cli logout` | 吊销会话并清理本地 token |
 | `blogus-cli whoami` | 查看当前登录用户 |
 | `blogus-cli invite list/create/disable` | 管理邀请码 |
-| `blogus-cli post list/create/edit/publish` | 管理文章 |
+| `blogus-cli space ls/create/set/rm` | 管理文档空间及公开/私有权限 |
+| `blogus-cli ls / tree / stat` | 以文件系统视角浏览空间、目录、文档与资产（支持 `--json`） |
+| `blogus-cli cat / write / mkdir` | 读取或写入文档 Markdown、创建目录（支持 `-p` 与 stdin） |
+| `blogus-cli put / get / mv / rm` | 上传/下载图片与文件、移动/重命名/跨空间迁移、递归删除 |
 | `blogus-cli upload <path>` | 上传文件并打印 URL |
 
 无参 `blogus-cli login` 会打开浏览器到前端 `/cli-auth` 授权页，在 `127.0.0.1` 随机端口接收回调并把 token 写入 `~/.blogus-cli/config.json`：
@@ -111,11 +115,13 @@ blogus-cli login
 | `POST /api/auth/refresh` | 刷新 token |
 | `POST /api/auth/logout` | 登出 |
 | `GET/POST /api/auth/invites` | 邀请码管理 |
-| `GET /api/posts` | 文章列表；`visibility=all` 需登录；`fields=summary` 不返回正文（管理端列表与首页使用） |
-| `GET /api/posts/:slug` | 文章详情 |
-| `POST /api/posts` | 创建文章 |
-| `PATCH /api/posts/:id` | 更新文章 |
-| `DELETE /api/posts/:id` | 删除文章 |
+| `GET/POST/PATCH/DELETE /api/spaces` | 文档空间管理、`/:slug/tree` 目录树与 `/:slug/resolve` 路径解析 |
+| `POST/PATCH/DELETE /api/nodes` | 空间节点增删改与拖拽重排 |
+| `GET/PATCH /api/documents/:id` | 文档读写、Markdown / Lexical 富文本双视图与资产引用同步 |
+| `POST/GET/DELETE /api/assets` | 空间图片/文件上传与 `/:id/raw` 权限受控读取 |
+| `GET/POST/PUT/DELETE /api/fs/*` | 类文件系统路径接口（`ls/tree/stat/read/mkdir/write/put/move/rm`） |
+| `GET /api/public/documents` | 跨公开空间聚合已发布文档索引 |
+| `GET /api/public/calendar` | 跨公开空间聚合日历索引 |
 | `POST /api/upload` | 上传文件 |
 | `GET /api/notes` | 笔记列表；`visibility=all|archived` 需登录，支持 `date`/`tag`/`isPublic` 过滤与分页 |
 | `GET /api/notes/:id` | 笔记详情（公开或本人） |

@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 import { Command } from "commander";
 import { registerAuthCommands } from "./commands/auth.js";
-import { registerFolderCommands } from "./commands/folder.js";
 import { registerFsCommands } from "./commands/fs.js";
-import { registerPostCommands } from "./commands/post.js";
 import { registerSpaceCommands } from "./commands/space.js";
 import { registerUploadCommands } from "./commands/upload.js";
 import { SessionExpiredError } from "./lib/http.js";
@@ -18,8 +16,6 @@ program
 registerAuthCommands(program);
 registerSpaceCommands(program);
 registerFsCommands(program);
-registerFolderCommands(program);
-registerPostCommands(program);
 registerUploadCommands(program);
 
 try {

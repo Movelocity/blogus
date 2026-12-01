@@ -3,7 +3,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { config } from "../config.js";
 import * as schema from "../db/schema.js";
-import { documentDateEvents, documents, folders, posts, spaceNodes, spaces, users } from "../db/schema.js";
+import { documentDateEvents, documents, spaceNodes, spaces, users } from "../db/schema.js";
 import { ensureDatabaseSchema } from "../plugins/db.js";
 import { normalizeNodeName } from "../repositories/space-nodes.js";
 
@@ -11,11 +11,51 @@ const dryRun = process.argv.includes("--dry-run");
 const targetSlug = process.env.MIGRATE_SPACE_SLUG?.trim() || "blog";
 const targetName = process.env.MIGRATE_SPACE_NAME?.trim() || "博客文档";
 
+interface LegacyFolderRow {
+  id: string;
+  user_id: string;
+  name: string;
+  created_at: Date;
+  updated_at: Date;
+}
+
+interface LegacyPostRow {
+  id: string;
+  title: string;
+  slug: string;
+  content: string;
+  excerpt: string | null;
+  cover_image_url: string | null;
+  tags: string[] | null;
+  folder_id: string | null;
+  status: string;
+  created_at: Date;
+  updated_at: Date;
+  published_at: Date | null;
+}
+
+async function tableExists(client: postgres.Sql, tableName: string): Promise<boolean> {
+  const rows = await client<{ exists: boolean }[]>`
+    SELECT EXISTS (
+      SELECT 1 FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name = ${tableName}
+    ) AS exists
+  `;
+  return Boolean(rows[0]?.exists);
+}
+
 async function main() {
   const client = postgres(config.database.url, { max: 4, onnotice: () => {} });
   const db = drizzle(client, { schema });
 
   try {
+    const hasPostsTable = await tableExists(client, "posts");
+    const hasFoldersTable = await tableExists(client, "folders");
+    if (!hasPostsTable && !hasFoldersTable) {
+      console.log("Legacy posts/folders tables do not exist; nothing to migrate.");
+      return;
+    }
+
     const [adminUser] = await db
       .select()
       .from(users)
@@ -32,8 +72,16 @@ async function main() {
       return;
     }
 
-    const allFolders = await db.select().from(folders).orderBy(asc(folders.createdAt));
-    const allPosts = await db.select().from(posts).orderBy(asc(posts.createdAt));
+    const allFolders = hasFoldersTable
+      ? await client<LegacyFolderRow[]>`SELECT id, user_id, name, created_at, updated_at FROM folders ORDER BY created_at ASC`
+      : [];
+    const allPosts = hasPostsTable
+      ? await client<LegacyPostRow[]>`
+          SELECT id, title, slug, content, excerpt, cover_image_url, tags, folder_id, status, created_at, updated_at, published_at
+          FROM posts
+          ORDER BY created_at ASC
+        `
+      : [];
 
     console.log(
       `Found ${allFolders.length} folder(s) and ${allPosts.length} post(s). Target space: /${targetSlug} (${targetName}), owner=${owner.email}${dryRun ? " [DRY RUN]" : ""}`
@@ -110,9 +158,9 @@ async function main() {
           name,
           title: folder.name,
           position: folderPos,
-          createdBy: folder.userId,
-          createdAt: folder.createdAt,
-          updatedAt: folder.updatedAt
+          createdBy: folder.user_id,
+          createdAt: folder.created_at,
+          updatedAt: folder.updated_at
         })
         .onConflictDoNothing();
       folderPos += 1000;
@@ -128,7 +176,7 @@ async function main() {
         continue;
       }
 
-      const parentId = post.folderId ?? null;
+      const parentId = post.folder_id ?? null;
       const nodeName = claimUniqueName(parentId, post.slug || post.title);
 
       await db.transaction(async (tx) => {
@@ -142,13 +190,13 @@ async function main() {
             contentFormat: "markdown",
             content: post.content,
             excerpt: post.excerpt,
-            coverImageUrl: post.coverImageUrl,
+            coverImageUrl: post.cover_image_url,
             tags: post.tags,
             status: post.status,
             viewCount: 0,
-            publishedAt: post.publishedAt,
-            createdAt: post.createdAt,
-            updatedAt: post.updatedAt
+            publishedAt: post.published_at,
+            createdAt: post.created_at,
+            updatedAt: post.updated_at
           })
           .onConflictDoNothing();
 
@@ -163,13 +211,13 @@ async function main() {
             position: docPos,
             docId: post.id,
             createdBy: owner.id,
-            createdAt: post.createdAt,
-            updatedAt: post.updatedAt
+            createdAt: post.created_at,
+            updatedAt: post.updated_at
           })
           .onConflictDoNothing();
 
         if (post.status === "published") {
-          const eventAt = post.publishedAt ?? post.createdAt;
+          const eventAt = post.published_at ?? post.created_at;
           await tx
             .insert(documentDateEvents)
             .values({

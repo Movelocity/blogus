@@ -38,6 +38,14 @@
 - 富文本编辑器路由为 `/tools/rich-editor`，Lexical POC：lazy 独立 chunk（`RichEditorPage-*.js`）、全屏、不套 `BlogLayout`；页脚入口始终可见、无需登录；草稿存 `localStorage`（`blogus:rich-editor:draft`）；上传复用 `uploadFile()`，未登录时 toast 提示。
 - 工具入口只放在共享页脚，不加入 `Navigation.tsx`；图片内容仅在浏览器内存中处理；「卡片笔记」仅登录后在页脚显示；「富文本编辑器」始终显示。
 
+## 文档空间与存储模型
+
+- 文章存储已重构为「文档空间 + 树形索引 + 文档/资产分离」：`spaces`、`space_nodes`、`documents`、`assets`、`document_assets`、`document_date_events`；旧表 `posts`、`folders`、`post_date_events` 已废弃。
+- 权限以 `spaces.visibility`（`public` | `private`）为边界；空间资产统一存放于 `spaces/` 对象前缀下，本地模式禁用静态直链，必须经 `/api/assets/:id/raw` 鉴权读取。
+- `space_nodes` 支持飞书式层级：`folder` 与 `doc` 均可挂载子节点；`documents` 支持 `markdown` 与 `lexical` 富文本双视图（富文本保存时同步生成派生 Markdown 写入 `content`，Markdown/CLI 保存时清空过期 `rich_content`），并预留 `view_count` / `last_viewed_at` 排序字段。
+- 历史数据幂等迁移：`pnpm --filter @blogus/server migrate-spaces`（支持 `-- --dry-run`）；确认迁移无误后可用 `server/src/scripts/drop-legacy-post-tables.sql` 清理旧表。
+- `blogus-cli` 提供面向 Agent 的类文件系统命令集：`space ls/create/set/rm`、`ls`、`tree`、`stat`、`cat`、`mkdir`、`write`、`put`、`get`、`mv`、`rm`（均支持 `--json`）。
+
 ## 发版流程
 
 - push `main` 不触发部署，只有打 `v*.*.*` tag 才自动部署
