@@ -8,7 +8,6 @@ import type {
   CurrentUser,
   DocumentCalendarMonthIndex,
   DocumentContentFormat,
-  DocumentStatus,
   PublicDocumentSummary,
   Space,
   SpaceAsset,
@@ -100,7 +99,7 @@ class InMemorySpaceStore
     return this.spaces.delete(id);
   }
 
-  async listNodesBySpace(spaceId: string, options: { includeUnpublished?: boolean } = {}): Promise<SpaceNode[]> {
+  async listNodesBySpace(spaceId: string): Promise<SpaceNode[]> {
     const all = Array.from(this.nodes.values())
       .filter((n) => n.spaceId === spaceId)
       .map((n) => {
@@ -108,7 +107,6 @@ class InMemorySpaceStore
         const asset = n.assetId ? this.assets.get(n.assetId) : undefined;
         return {
           ...n,
-          docStatus: doc?.status,
           contentFormat: doc?.contentFormat,
           assetMimeType: asset?.mimeType,
           assetSizeBytes: asset?.sizeBytes
@@ -116,28 +114,8 @@ class InMemorySpaceStore
       })
       .sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt));
 
-    if (options.includeUnpublished) {
-      const parentIds = new Set(all.map((n) => n.parentId).filter(Boolean));
-      return all.map((n) => ({ ...n, hasChildren: parentIds.has(n.id) }));
-    }
-
-    const hidden = new Set<string>();
-    for (const n of all) {
-      if (n.kind === "doc" && n.docStatus !== "published") hidden.add(n.id);
-    }
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const n of all) {
-        if (!hidden.has(n.id) && n.parentId && hidden.has(n.parentId)) {
-          hidden.add(n.id);
-          changed = true;
-        }
-      }
-    }
-    const visible = all.filter((n) => !hidden.has(n.id));
-    const parentIds = new Set(visible.map((n) => n.parentId).filter(Boolean));
-    return visible.map((n) => ({ ...n, hasChildren: parentIds.has(n.id) }));
+    const parentIds = new Set(all.map((n) => n.parentId).filter(Boolean));
+    return all.map((n) => ({ ...n, hasChildren: parentIds.has(n.id) }));
   }
 
   async getNodeById(id: string): Promise<SpaceNode | null> {
@@ -149,7 +127,6 @@ class InMemorySpaceStore
     return {
       ...n,
       hasChildren,
-      docStatus: doc?.status,
       contentFormat: doc?.contentFormat,
       assetMimeType: asset?.mimeType,
       assetSizeBytes: asset?.sizeBytes
@@ -169,10 +146,9 @@ class InMemorySpaceStore
   async resolvePathInSpace(
     spaceId: string,
     spaceSlug: string,
-    segments: string[],
-    options: { includeUnpublished?: boolean } = {}
+    segments: string[]
   ): Promise<ResolvedNodePath | null> {
-    const list = await this.listNodesBySpace(spaceId, options);
+    const list = await this.listNodesBySpace(spaceId);
     let parentId: string | null = null;
     const ancestors: SpaceNode[] = [];
     let current: SpaceNode | undefined;
@@ -207,7 +183,6 @@ class InMemorySpaceStore
     const now = new Date().toISOString();
     let docId: string | undefined;
     if (input.kind === "doc") {
-      const status: DocumentStatus = input.status ?? "draft";
       const contentFormat: DocumentContentFormat = input.contentFormat ?? "markdown";
       const doc: SpaceDocument = {
         id: randomUUID(),
@@ -221,9 +196,8 @@ class InMemorySpaceStore
         excerpt: input.excerpt ?? undefined,
         coverImageUrl: input.coverImageUrl ?? undefined,
         tags: input.tags ?? [],
-        status,
         viewCount: 0,
-        publishedAt: status === "published" ? now : undefined,
+        publishedAt: now,
         createdAt: now,
         updatedAt: now
       };
@@ -318,7 +292,7 @@ class InMemorySpaceStore
     const node = Array.from(this.nodes.values()).find((n) => n.docId === id);
     let path: string | undefined;
     if (space && node) {
-      const all = await this.listNodesBySpace(space.id, { includeUnpublished: true });
+      const all = await this.listNodesBySpace(space.id);
       path = buildNodePathMap(space.slug, all).get(node.id);
     }
     return {
@@ -334,7 +308,6 @@ class InMemorySpaceStore
   async updateDocument(id: string, input: UpdateDocumentInput): Promise<SpaceDocument | null> {
     const existing = this.docs.get(id);
     if (!existing) return null;
-    const status = input.status ?? existing.status;
     let contentFormat = input.contentFormat ?? existing.contentFormat;
     let richContent = input.richContent === undefined ? existing.richContent : input.richContent;
     let richSchemaVersion =
@@ -355,8 +328,7 @@ class InMemorySpaceStore
       richSchemaVersion,
       excerpt: input.excerpt === undefined ? existing.excerpt : (input.excerpt ?? undefined),
       tags: input.tags ?? existing.tags,
-      status,
-      publishedAt: status === "published" ? existing.publishedAt ?? new Date().toISOString() : undefined,
+      publishedAt: existing.publishedAt ?? new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
     this.docs.set(id, updated);
@@ -367,7 +339,7 @@ class InMemorySpaceStore
     const results: PublicDocumentSummary[] = [];
     for (const doc of this.docs.values()) {
       const space = this.spaces.get(doc.spaceId);
-      if (!space || space.visibility !== "public" || doc.status !== "published") continue;
+      if (!space || space.visibility !== "public") continue;
       if (options.spaceSlug && space.slug !== options.spaceSlug) continue;
       if (options.tag && !doc.tags.includes(options.tag)) continue;
       const full = await this.getDocumentById(doc.id);
@@ -560,14 +532,13 @@ test("spaces visibility isolation, feishu doc-under-doc tree, and public aggrega
       kind: "doc",
       name: "api-guide",
       title: "接口文档编写规范",
-      content: "# Guide",
-      status: "published"
+      content: "# Guide"
     }
   });
   assert.equal(parentDocRes.statusCode, 201);
   const parentNode = parentDocRes.json().node as SpaceNode;
 
-  const childPublishedRes = await app.inject({
+  const childDocRes = await app.inject({
     method: "POST",
     url: "/api/nodes",
     headers: { authorization: "Bearer owner" },
@@ -577,28 +548,12 @@ test("spaces visibility isolation, feishu doc-under-doc tree, and public aggrega
       kind: "doc",
       name: "template",
       title: "接口文档模板",
-      content: "# Template",
-      status: "published"
+      content: "# Template"
     }
   });
-  assert.equal(childPublishedRes.statusCode, 201);
+  assert.equal(childDocRes.statusCode, 201);
 
-  const childDraftRes = await app.inject({
-    method: "POST",
-    url: "/api/nodes",
-    headers: { authorization: "Bearer owner" },
-    payload: {
-      spaceId: pubSpace.id,
-      parentId: parentNode.id,
-      kind: "doc",
-      name: "wip-draft",
-      title: "未发布草稿",
-      status: "draft"
-    }
-  });
-  assert.equal(childDraftRes.statusCode, 201);
-
-  // Also create a published doc in private space -> must NOT appear in /api/public/documents
+  // Also create a doc in private space -> must NOT appear in /api/public/documents
   await app.inject({
     method: "POST",
     url: "/api/nodes",
@@ -607,12 +562,11 @@ test("spaces visibility isolation, feishu doc-under-doc tree, and public aggrega
       spaceId: privSpace.id,
       kind: "doc",
       name: "internal-plan",
-      title: "内部计划",
-      status: "published"
+      title: "内部计划"
     }
   });
 
-  // Anonymous tree sees parent + published child, hides draft child
+  // Anonymous tree sees all docs in public space
   const anonTreeRes = await app.inject({ method: "GET", url: "/api/spaces/public-docs/tree" });
   assert.equal(anonTreeRes.statusCode, 200);
   const anonTree = anonTreeRes.json().tree;
@@ -623,7 +577,7 @@ test("spaces visibility isolation, feishu doc-under-doc tree, and public aggrega
     ["template"]
   );
 
-  // Public aggregation only includes public space published docs
+  // Public aggregation only includes public space docs
   const publicDocsRes = await app.inject({ method: "GET", url: "/api/public/documents" });
   assert.equal(publicDocsRes.statusCode, 200);
   const pubDocs = publicDocsRes.json().documents as PublicDocumentSummary[];
@@ -658,8 +612,7 @@ test("Lexical rich content persistence and Markdown round-trip clearing", async 
       contentFormat: "lexical",
       content: "Fallback markdown",
       richContent: { root: { type: "root", children: [] } },
-      richSchemaVersion: 1,
-      status: "published"
+      richSchemaVersion: 1
     }
   });
   assert.equal(nodeRes.statusCode, 201);
@@ -761,8 +714,7 @@ test("FS API supports mkdir -p, write, ls, tree, read, move across spaces, and r
       path: "/eng/backend/api/auth.md",
       title: "Auth Design",
       content: "# Auth",
-      parents: true,
-      status: "published"
+      parents: true
     }
   });
   assert.equal(writeRes.statusCode, 201);

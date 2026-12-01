@@ -62,8 +62,7 @@ export function createSpaceRoutes(
           return sendApiError(reply, 404, "space_not_found", "Space not found");
         }
 
-        const includeUnpublished = canWriteSpace(space, request.currentUser);
-        const nodes = await repos.nodes.listNodesBySpace(space.id, { includeUnpublished });
+        const nodes = await repos.nodes.listNodesBySpace(space.id);
         const tree = buildNodeTree(space.slug, nodes);
 
         return { space, tree };
@@ -80,10 +79,9 @@ export function createSpaceRoutes(
         }
 
         const segments = splitFsPath(request.query.path ?? "");
-        const includeUnpublished = canWriteSpace(space, request.currentUser);
 
         if (segments.length === 0) {
-          const nodes = await repos.nodes.listNodesBySpace(space.id, { includeUnpublished });
+          const nodes = await repos.nodes.listNodesBySpace(space.id);
           return {
             space,
             node: null,
@@ -93,14 +91,12 @@ export function createSpaceRoutes(
           };
         }
 
-        const resolved = await repos.nodes.resolvePathInSpace(space.id, space.slug, segments, {
-          includeUnpublished
-        });
+        const resolved = await repos.nodes.resolvePathInSpace(space.id, space.slug, segments);
         if (!resolved) {
           return sendApiError(reply, 404, "node_not_found", "Node not found");
         }
 
-        const allNodes = await repos.nodes.listNodesBySpace(space.id, { includeUnpublished });
+        const allNodes = await repos.nodes.listNodesBySpace(space.id);
         const children = allNodes.filter((n) => n.parentId === resolved.node.id);
         const document = resolved.node.docId ? await repos.documents.getDocumentById(resolved.node.docId) : null;
         const asset = resolved.node.assetId ? await repos.assets.getAssetById(resolved.node.assetId) : null;

@@ -23,7 +23,6 @@ import {
 import type {
   CurrentUser,
   DocumentContentFormat,
-  DocumentStatus,
   Space,
   SpaceAsset,
   SpaceDocument,
@@ -140,11 +139,6 @@ function TreeBranch({
               >
                 <NodeIcon node={item} />
                 <span className="truncate">{item.title}</span>
-                {item.kind === "doc" && item.docStatus === "draft" && (
-                  <span className="ml-1 shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
-                    草稿
-                  </span>
-                )}
               </Link>
 
               {canEdit && (
@@ -247,7 +241,6 @@ export function SpaceWorkspacePage() {
   const [draftContent, setDraftContent] = useState("");
   const [draftExcerpt, setDraftExcerpt] = useState("");
   const [draftTags, setDraftTags] = useState("");
-  const [draftStatus, setDraftStatus] = useState<DocumentStatus>("draft");
   const [saving, setSaving] = useState(false);
 
   // Lexical 富文本状态桥接
@@ -324,7 +317,6 @@ export function SpaceWorkspacePage() {
     setDraftContent(doc.content);
     setDraftExcerpt(doc.excerpt ?? "");
     setDraftTags(doc.tags.join(", "));
-    setDraftStatus(doc.status);
     setEditorMode(targetMode);
 
     if (targetMode === "lexical") {
@@ -396,13 +388,12 @@ export function SpaceWorkspacePage() {
         richContent,
         richSchemaVersion,
         excerpt: draftExcerpt.trim() || null,
-        tags,
-        status: draftStatus
+        tags
       });
 
       setDoc(res.document);
       setEditing(false);
-      // 刷新左侧树标题与状态
+      // 刷新左侧树标题
       const treeRes = await getSpaceTree(spaceSlug);
       setTree(treeRes.tree);
       notify("文档已保存", "success");
@@ -424,8 +415,7 @@ export function SpaceWorkspacePage() {
         spaceId: space.id,
         parentId,
         kind,
-        title: title.trim(),
-        status: kind === "doc" ? "draft" : undefined
+        title: title.trim()
       });
       const treeRes = await getSpaceTree(space.slug);
       setTree(treeRes.tree);
@@ -686,12 +676,20 @@ export function SpaceWorkspacePage() {
               <Link to={`/spaces/${spaceSlug}`} className="truncate hover:text-foreground">
                 {space?.name}
               </Link>
-              {ancestors.map((anc) => (
-                <span key={anc.id} className="flex items-center gap-1.5">
-                  <span>/</span>
-                  <span className="truncate">{anc.title}</span>
-                </span>
-              ))}
+              {ancestors.map((anc, idx) => {
+                const ancPath = `/${spaceSlug}/${ancestors
+                  .slice(0, idx + 1)
+                  .map((a) => a.name)
+                  .join("/")}`;
+                return (
+                  <span key={anc.id} className="flex items-center gap-1.5">
+                    <span>/</span>
+                    <Link to={buildSpaceDocHref(ancPath)} className="truncate hover:text-foreground">
+                      {anc.title}
+                    </Link>
+                  </span>
+                );
+              })}
               {node && (
                 <span className="flex items-center gap-1.5 font-medium text-foreground">
                   <span>/</span>
@@ -754,16 +752,6 @@ export function SpaceWorkspacePage() {
                     富文本
                   </button>
                 </div>
-
-                <select
-                  value={draftStatus}
-                  onChange={(e) => setDraftStatus(e.target.value as DocumentStatus)}
-                  className="h-8 rounded-lg border border-border bg-background px-2 text-xs text-foreground outline-none"
-                >
-                  <option value="draft">草稿</option>
-                  <option value="published">已发布</option>
-                  <option value="archived">已归档</option>
-                </select>
 
                 <button
                   type="button"
@@ -865,17 +853,10 @@ export function SpaceWorkspacePage() {
                   <h1 className="m-0 text-3xl font-semibold tracking-tight text-foreground md:text-4xl">
                     {doc.title}
                   </h1>
-                  <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                  <div className="mt-3 flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
                     <span>更新于 {formatPostDate(doc.updatedAt)}</span>
                     <span>·</span>
                     <span>约 {estimateReadingMinutes(doc.content)} 分钟阅读</span>
-                    <span>·</span>
-                    <span className="font-mono">{doc.path ?? currentPath}</span>
-                    {doc.status !== "published" && (
-                      <span className="rounded bg-amber-500/15 px-2 py-0.5 text-amber-700 dark:text-amber-300">
-                        {doc.status === "draft" ? "草稿" : "已归档"}
-                      </span>
-                    )}
                   </div>
                   {doc.tags.length > 0 && (
                     <div className="mt-3 flex flex-wrap gap-1.5">
@@ -1055,11 +1036,6 @@ export function SpaceWorkspacePage() {
                           </div>
                         </div>
                       </div>
-                      {child.kind === "doc" && child.docStatus === "draft" && (
-                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                          草稿
-                        </span>
-                      )}
                     </Link>
                   ))}
                 </div>

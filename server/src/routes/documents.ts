@@ -34,10 +34,6 @@ export function createDocumentRoutes(
           return sendApiError(reply, 404, "document_not_found", "Document not found");
         }
 
-        if (doc.status !== "published" && !canWriteSpace(space, request.currentUser)) {
-          return sendApiError(reply, 404, "document_not_found", "Document not found");
-        }
-
         return { document: doc };
       }
     );

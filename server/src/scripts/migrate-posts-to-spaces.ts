@@ -204,9 +204,8 @@ async function main() {
             excerpt: post.excerpt,
             coverImageUrl: post.cover_image_url,
             tags: post.tags,
-            status: post.status,
             viewCount: 0,
-            publishedAt,
+            publishedAt: publishedAt ?? createdAt,
             createdAt,
             updatedAt
           })
@@ -228,19 +227,17 @@ async function main() {
           })
           .onConflictDoNothing();
 
-        if (post.status === "published") {
-          const eventAt = publishedAt ?? createdAt;
-          await tx
-            .insert(documentDateEvents)
-            .values({
-              spaceId: space.id,
-              documentId: post.id,
-              eventDate: eventAt,
-              title: post.title,
-              publishedAt: eventAt
-            })
-            .onConflictDoNothing();
-        }
+        const eventAt = publishedAt ?? createdAt;
+        await tx
+          .insert(documentDateEvents)
+          .values({
+            spaceId: space.id,
+            documentId: post.id,
+            eventDate: eventAt,
+            title: post.title,
+            publishedAt: eventAt
+          })
+          .onConflictDoNothing();
       });
 
       docPos += 1000;

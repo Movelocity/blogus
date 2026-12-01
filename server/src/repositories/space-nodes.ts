@@ -1,7 +1,6 @@
 import type {
   CreateNodeInput,
   DocumentContentFormat,
-  DocumentStatus,
   SpaceNode,
   SpaceNodeKind,
   SpaceNodeTreeItem,
@@ -26,15 +25,14 @@ export interface ResolvedNodePath {
 }
 
 export interface SpaceNodeRepository {
-  listNodesBySpace(spaceId: string, options?: { includeUnpublished?: boolean }): Promise<SpaceNode[]>;
+  listNodesBySpace(spaceId: string): Promise<SpaceNode[]>;
   getNodeById(id: string): Promise<SpaceNode | null>;
   getNodeByDocId(docId: string): Promise<SpaceNode | null>;
   getNodeByAssetId(assetId: string): Promise<SpaceNode | null>;
   resolvePathInSpace(
     spaceId: string,
     spaceSlug: string,
-    segments: string[],
-    options?: { includeUnpublished?: boolean }
+    segments: string[]
   ): Promise<ResolvedNodePath | null>;
   createNode(input: CreateNodeInput, userId?: string): Promise<SpaceNode>;
   updateNode(id: string, input: UpdateNodeInput): Promise<SpaceNode | null>;
@@ -140,7 +138,6 @@ export function buildNodeTree(spaceSlug: string, nodes: SpaceNode[]): SpaceNodeT
 
 interface JoinedNodeRow {
   node: typeof spaceNodes.$inferSelect;
-  docStatus: string | null;
   contentFormat: string | null;
   assetMimeType: string | null;
   assetSizeBytes: number | null;
@@ -161,7 +158,6 @@ function toSpaceNode(row: JoinedNodeRow): SpaceNode {
     createdBy: row.node.createdBy ?? undefined,
     createdAt: row.node.createdAt.toISOString(),
     updatedAt: row.node.updatedAt.toISOString(),
-    docStatus: (row.docStatus as DocumentStatus | null) ?? undefined,
     contentFormat: (row.contentFormat as DocumentContentFormat | null) ?? undefined,
     assetMimeType: row.assetMimeType ?? undefined,
     assetSizeBytes: row.assetSizeBytes !== null ? Number(row.assetSizeBytes) : undefined
@@ -171,11 +167,10 @@ function toSpaceNode(row: JoinedNodeRow): SpaceNode {
 export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
   constructor(private readonly db: SpaceNodesDatabase) {}
 
-  private async queryNodesWithMeta(spaceId: string): Promise<SpaceNode[]> {
+  async listNodesBySpace(spaceId: string): Promise<SpaceNode[]> {
     const rows = await this.db
       .select({
         node: spaceNodes,
-        docStatus: documents.status,
         contentFormat: documents.contentFormat,
         assetMimeType: assets.mimeType,
         assetSizeBytes: assets.sizeBytes
@@ -191,42 +186,10 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
     return list.map((n) => ({ ...n, hasChildren: parentIds.has(n.id) }));
   }
 
-  async listNodesBySpace(spaceId: string, options: { includeUnpublished?: boolean } = {}): Promise<SpaceNode[]> {
-    const all = await this.queryNodesWithMeta(spaceId);
-    if (options.includeUnpublished) {
-      return all;
-    }
-
-    // 匿名/公开视图：过滤掉未发布文档及其子树
-    const hiddenIds = new Set<string>();
-    for (const node of all) {
-      if (node.kind === "doc" && node.docStatus !== "published") {
-        hiddenIds.add(node.id);
-      }
-    }
-
-    // 向下传播隐藏标记
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const node of all) {
-        if (!hiddenIds.has(node.id) && node.parentId && hiddenIds.has(node.parentId)) {
-          hiddenIds.add(node.id);
-          changed = true;
-        }
-      }
-    }
-
-    const visible = all.filter((node) => !hiddenIds.has(node.id));
-    const parentIds = new Set(visible.map((n) => n.parentId).filter((id): id is string => Boolean(id)));
-    return visible.map((n) => ({ ...n, hasChildren: parentIds.has(n.id) }));
-  }
-
   async getNodeById(id: string): Promise<SpaceNode | null> {
     const [row] = await this.db
       .select({
         node: spaceNodes,
-        docStatus: documents.status,
         contentFormat: documents.contentFormat,
         assetMimeType: assets.mimeType,
         assetSizeBytes: assets.sizeBytes
@@ -257,7 +220,6 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
     const [row] = await this.db
       .select({
         node: spaceNodes,
-        docStatus: documents.status,
         contentFormat: documents.contentFormat,
         assetMimeType: assets.mimeType,
         assetSizeBytes: assets.sizeBytes
@@ -275,7 +237,6 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
     const [row] = await this.db
       .select({
         node: spaceNodes,
-        docStatus: documents.status,
         contentFormat: documents.contentFormat,
         assetMimeType: assets.mimeType,
         assetSizeBytes: assets.sizeBytes
@@ -292,14 +253,13 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
   async resolvePathInSpace(
     spaceId: string,
     spaceSlug: string,
-    segments: string[],
-    options: { includeUnpublished?: boolean } = {}
+    segments: string[]
   ): Promise<ResolvedNodePath | null> {
     if (segments.length === 0) {
       return null;
     }
 
-    const nodes = await this.listNodesBySpace(spaceId, options);
+    const nodes = await this.listNodesBySpace(spaceId);
     const ancestors: SpaceNode[] = [];
     let currentParentId: string | null = null;
     let currentNode: SpaceNode | undefined;
@@ -400,8 +360,7 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
       let assetId: string | null = null;
 
       if (input.kind === "doc") {
-        const status: DocumentStatus = input.status ?? "draft";
-        const publishedAt = status === "published" ? new Date() : null;
+        const publishedAt = new Date();
         const contentFormat: DocumentContentFormat = input.contentFormat ?? "markdown";
 
         const [doc] = await tx
@@ -417,22 +376,19 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
             excerpt: input.excerpt ?? null,
             coverImageUrl: input.coverImageUrl ?? null,
             tags: input.tags?.length ? input.tags : null,
-            status,
             publishedAt
           })
           .returning();
 
         docId = doc.id;
 
-        if (status === "published" && publishedAt) {
-          await tx.insert(documentDateEvents).values({
-            spaceId: input.spaceId,
-            documentId: doc.id,
-            eventDate: publishedAt,
-            title: doc.title,
-            publishedAt
-          });
-        }
+        await tx.insert(documentDateEvents).values({
+          spaceId: input.spaceId,
+          documentId: doc.id,
+          eventDate: publishedAt,
+          title: doc.title,
+          publishedAt
+        });
       } else if (input.kind === "asset") {
         if (!input.assetId) {
           throw Object.assign(new Error("assetId is required for asset node"), { statusCode: 400 });

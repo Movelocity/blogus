@@ -1,6 +1,6 @@
 # Blogus
 
-Blogus 是一个自托管 Node.js 博客系统，基于 React、Vite、Fastify、PostgreSQL、Drizzle ORM，并提供面向 Agent/开发者的命令行接口。
+Blogus 是一个自托管 Node.js 博客与知识库系统，基于 React、Vite、Fastify、PostgreSQL、Drizzle ORM，按文档空间组织结构化内容与资产，并提供类文件系统视角的命令行接口（`blogus-cli`）方便开发者与 Agent 协作。架构设计见 [docs/document-spaces.md](docs/document-spaces.md)。
 
 ## 快速上手
 
@@ -71,7 +71,7 @@ scripts/      部署相关脚本
 | --- | --- |
 | `/` | 首页展示页 |
 | `/spaces/:spaceSlug/*` | 飞书式文档空间工作台：左侧树形目录（文档可挂子文档/图片/文件）、Markdown 与 Lexical 富文本双视图编辑 |
-| `/posts` | 跨公开空间的全部已发布文章归档与检索索引 |
+| `/posts` | 跨公开空间的全部文章归档与检索索引 |
 | `/timeline` | 跨公开空间的按日期浏览日历视图 |
 | `/notes` | 按日锚定的轻量笔记：公开页 + 登录管理（编辑器/归档/标签/日历筛选/搜索） |
 | `/admin` | 登录后进入知识库管理中心（从页脚进入）：卡片式浏览/新建空间、切换公开/私有权限并进入工作台 |
@@ -119,7 +119,7 @@ blogus-cli login
 | `GET/PATCH /api/documents/:id` | 文档读写、Markdown / Lexical 富文本双视图与资产引用同步 |
 | `POST/GET/DELETE /api/assets` | 空间图片/文件上传与 `/:id/raw` 权限受控读取 |
 | `GET/POST/PUT/DELETE /api/fs/*` | 类文件系统路径接口（`ls/tree/stat/read/mkdir/write/put/move/rm`） |
-| `GET /api/public/documents` | 跨公开空间聚合已发布文档索引 |
+| `GET /api/public/documents` | 跨公开空间聚合公开文档索引 |
 | `GET /api/public/calendar` | 跨公开空间聚合日历索引 |
 | `POST /api/upload` | 上传文件 |
 | `GET /api/notes` | 笔记列表；`visibility=all|archived` 需登录，支持 `date`/`tag`/`isPublic` 过滤与分页 |

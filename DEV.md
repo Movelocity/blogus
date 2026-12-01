@@ -34,26 +34,42 @@ make reset-password
 
 ## CLI 开发工作流
 
-构建并安装 `blogus-cli` 到全局，之后直接使用：
+构建并安装 `blogus-cli` 到全局，之后直接使用（面向开发者与 Coding Agent 的类文件系统命令集，所有查询与写操作均支持 `--json`）：
 
 ```bash
 make install-cli
 
-blogus-cli login                          # 无参：浏览器登录（打开前端 /cli-auth，回调监听 127.0.0.1 随机端口，120s 超时）
-blogus-cli post list
-blogus-cli post create -t "Hello Blogus" -f ./draft.md -e "短摘要" --tags "blogus,release" --folder "项目札记"
-blogus-cli post edit <post-id> --cover /uploads/2026/06/cover.png --tags "blogus,release" --folder "项目札记"
-blogus-cli post edit <post-id> --folder ""   # 传空串把文章移回根目录
-blogus-cli folder list
-blogus-cli folder create "项目札记"          # post --folder 按目录名解析，需先创建
-blogus-cli folder rename <folder-id> "新名字"
-blogus-cli folder delete <folder-id>         # 组内文章自动移回根目录
-blogus-cli post publish <post-id>
-blogus-cli upload ./cover.png
+blogus-cli login                                                     # 无参：浏览器/设备码登录
+blogus-cli space ls                                                  # 列出可访问的文档空间
+blogus-cli space create eng -n "研发文档" -v private                 # 创建私有空间
+blogus-cli space set eng -v public                                   # 切换空间公开/私有权限
+
+blogus-cli ls /                                                      # 根目录列出空间
+blogus-cli tree /blog                                                # 树形查看空间目录（文档可挂子文档）
+blogus-cli stat /blog/hello                                          # 查看节点元信息
+blogus-cli mkdir -p /eng/backend/api                                 # 创建目录节点
+blogus-cli write /eng/backend/api/auth.md -f ./auth.md -t "鉴权设计" -p
+blogus-cli cat /eng/backend/api/auth.md --frontmatter                # 读取文档 Markdown 原文
+blogus-cli put ./arch.png /eng/backend/api/arch.png -p               # 上传图片/文件并挂载到空间目录
+blogus-cli get /eng/backend/api/arch.png ./downloaded.png            # 下载文档或受控资产到本地
+blogus-cli mv /eng/backend/api/auth.md /blog/auth.md                 # 重命名、调层级或跨空间移动
+blogus-cli rm /eng/backend -r                                        # 递归删除节点及其子树
+
 blogus-cli register -e admin@example.com -p blogus-dev-password
 blogus-cli invite create -c team-code
 blogus-cli register -e writer@example.com -p blogus-dev-password -i team-code
 ```
+
+## 文档空间数据迁移
+
+若从早期 `posts` / `folders` 表升级，可执行幂等迁移脚本将历史数据迁入默认公开空间 `/blog`：
+
+```bash
+pnpm --filter @blogus/server migrate-spaces -- --dry-run   # 仅预览待迁移数量，不写库
+pnpm --filter @blogus/server migrate-spaces                # 幂等建新表并迁移
+```
+
+确认线上数据验收无误并做好数据库备份（`pg_dump`）后，可手动执行 `server/src/scripts/drop-legacy-post-tables.sql` 清理废弃旧表。详情见 [docs/document-spaces.md](docs/document-spaces.md)。
 
 修改 CLI 源码后重新执行 `make install-cli` 即可更新。
 
@@ -98,9 +114,9 @@ blogus-cli register -e writer@example.com -p blogus-dev-password -i team-code
 - MinIO 是可选存储后端。需要 S3 兼容存储时，设置 `STORAGE_DRIVER=minio`，并启动 Docker Compose 的 `minio` profile，例如 `docker-compose --profile minio up -d`。
 - Docker Compose 使用 `pull_policy: never` 复用本地镜像；只有在明确拉取过镜像后，才建议修改镜像标签。
 - 服务数据默认保存在 `BLOGUS_DATA_DIR` 指向的目录，默认值为 `./.data`。可以在 `.env` 中改到其它位置，例如 `BLOGUS_DATA_DIR=/Volumes/dev/blogus-data`。
-- 上传文件默认保存在本地目录；也可以切换到 MinIO 的 `vault-files` bucket，通过 S3 兼容 API 存储。
+- 上传文件默认保存在本地目录；空间资产统一存放于 `spaces/` 对象前缀下，本地模式禁止绕过鉴权走静态直链，统一通过 `/api/assets/:id/raw` 校验空间权限后流式读取。也可以切换到 MinIO 的 `vault-files` bucket，通过 S3 兼容 API 存储。
 - 管理端/浏览器鉴权使用 access token cookie 和 refresh token cookie；`/api/auth/refresh` 会验证并轮换 refresh token。
-- API 启动时会确保 `users`、`invite_codes`、`auth_sessions`、`posts` 表存在。首个注册用户会成为管理员；后续用户需要使用有效邀请码注册。管理员可以创建和停用可多次使用的邀请码。
+- API 启动时会确保 `users`、`invite_codes`、`auth_sessions`、`spaces`、`space_nodes`、`documents`、`assets`、`document_assets`、`document_date_events`、`notes`、`text_card_workspaces`、`text_card_panes` 表存在。首个注册用户会成为管理员；后续用户需要使用有效邀请码注册。管理员可以创建和停用可多次使用的邀请码。
 - CLI token 默认保存在 `~/.blogus-cli/config.json`。
 - 生产环境必须显式设置安全的 `JWT_SECRET`；默认 `dev-secret` 会导致服务启动失败。
 
@@ -142,7 +158,7 @@ pnpm typecheck
 pnpm build
 ```
 
-服务端核心文章路由有 `pnpm --filter @blogus/server test` 覆盖。
+服务端核心路由（鉴权、空间/节点/文档/受控资产/FS、笔记、卡片笔记）有 `pnpm --filter @blogus/server test` 覆盖。
 
 图片编辑器开发时直接访问 `http://127.0.0.1:5177/tools/image-editor`。该页面为独立懒加载 chunk，构建后应检查 `client/dist/assets/ImageEditorPage-*.js` 未合并进首屏入口包。
 

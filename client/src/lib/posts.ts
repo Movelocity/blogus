@@ -17,11 +17,11 @@ export function getPostDate(post: Pick<SpaceDocument, "publishedAt" | "createdAt
 
 export function formatPostDate(value?: string) {
   if (!value) {
-    return "已发布";
+    return "近期";
   }
 
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "已发布" : dateFormatter.format(date);
+  return Number.isNaN(date.getTime()) ? "近期" : dateFormatter.format(date);
 }
 
 export function formatPostMonth(value: string) {

@@ -2,7 +2,6 @@ import { z } from "zod";
 
 export const spaceVisibilitySchema = z.enum(["public", "private"]);
 export const spaceNodeKindSchema = z.enum(["folder", "doc", "asset"]);
-export const documentStatusSchema = z.enum(["draft", "published", "archived"]);
 export const documentContentFormatSchema = z.enum(["markdown", "lexical"]);
 
 export const createSpaceSchema = z.object({
@@ -40,7 +39,6 @@ export const createNodeSchema = z.object({
   excerpt: z.string().max(2000).nullable().optional(),
   coverImageUrl: z.string().max(2000).nullable().optional(),
   tags: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
-  status: documentStatusSchema.optional(),
   assetId: z.string().uuid().optional()
 });
 
@@ -62,7 +60,6 @@ export const updateDocumentSchema = z.object({
   excerpt: z.string().max(2000).nullable().optional(),
   coverImageUrl: z.string().max(2000).nullable().optional(),
   tags: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
-  status: documentStatusSchema.optional(),
   assetIds: z.array(z.string().uuid()).max(200).optional()
 });
 
@@ -101,7 +98,6 @@ export const fsWriteBodySchema = z.object({
   excerpt: z.string().max(2000).nullable().optional(),
   coverImageUrl: z.string().max(2000).nullable().optional(),
   tags: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
-  status: documentStatusSchema.optional(),
   parents: z.boolean().optional()
 });
 

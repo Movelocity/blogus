@@ -1,6 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, extname } from "node:path";
-import type { DocumentStatus, FsEntry, FsTreeNode, SpaceAsset, SpaceDocument, SpaceNode } from "@blogus/shared";
+import type { FsEntry, FsTreeNode, SpaceAsset, SpaceDocument, SpaceNode } from "@blogus/shared";
 import type { Command } from "commander";
 import { apiFetchRaw, apiRequest } from "../lib/http.js";
 
@@ -38,8 +38,7 @@ function formatKindBadge(entry: FsEntry): string {
   if (entry.kind === "space") return `space:${entry.visibility ?? "private"}`;
   if (entry.kind === "folder") return "dir";
   if (entry.kind === "doc") {
-    const suffix = entry.hasChildren ? "+" : "";
-    return `doc${suffix}:${entry.docStatus ?? "draft"}`;
+    return entry.hasChildren ? "doc+" : "doc";
   }
   if (entry.mimeType?.startsWith("image/")) return "img";
   return "file";
@@ -77,19 +76,11 @@ function parseTags(raw: string): string[] {
     .slice(0, 20);
 }
 
-function parseDocStatus(raw: string): DocumentStatus {
-  if (raw !== "draft" && raw !== "published" && raw !== "archived") {
-    throw new Error("Status must be one of: draft, published, archived");
-  }
-  return raw;
-}
-
 function formatFrontmatter(doc: SpaceDocument, path: string): string {
   const lines = [
     "---",
     `title: ${JSON.stringify(doc.title)}`,
     `path: ${JSON.stringify(path)}`,
-    `status: ${doc.status}`,
     `format: ${doc.contentFormat}`
   ];
   if (doc.tags.length > 0) {
@@ -235,8 +226,6 @@ export function registerFsCommands(program: Command) {
     .option("-e, --excerpt <excerpt>", "Document excerpt")
     .option("-c, --cover <url>", "Cover image URL")
     .option("--tags <tags>", "Comma-separated tags")
-    .option("-s, --status <status>", "Document status: draft, published, archived")
-    .option("--publish", "Shortcut for --status published")
     .option("-p, --parents", "Create missing parent folders automatically")
     .option("--json", "Output raw JSON")
     .action(
@@ -248,18 +237,11 @@ export function registerFsCommands(program: Command) {
           excerpt?: string;
           cover?: string;
           tags?: string;
-          status?: string;
-          publish?: boolean;
           parents?: boolean;
           json?: boolean;
         }
       ) => {
         const content = options.file ? await readFile(options.file, "utf8") : await readStdin();
-        const status = options.publish
-          ? "published"
-          : options.status
-            ? parseDocStatus(options.status)
-            : undefined;
 
         const result = await apiRequest<{
           path: string;
@@ -275,7 +257,6 @@ export function registerFsCommands(program: Command) {
             excerpt: options.excerpt,
             coverImageUrl: options.cover,
             tags: options.tags ? parseTags(options.tags) : undefined,
-            status,
             parents: Boolean(options.parents)
           })
         });

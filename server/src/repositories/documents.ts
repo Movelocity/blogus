@@ -2,7 +2,6 @@ import type {
   DocumentCalendarMonthIndex,
   DocumentCalendarSummary,
   DocumentContentFormat,
-  DocumentStatus,
   PublicDocumentSummary,
   SpaceDocument,
   SpaceVisibility,
@@ -68,7 +67,7 @@ export class DrizzleDocumentRepository implements DocumentRepository {
 
     let path: string | undefined;
     if (row.nodeId) {
-      const nodes = await this.nodeRepo.listNodesBySpace(row.doc.spaceId, { includeUnpublished: true });
+      const nodes = await this.nodeRepo.listNodesBySpace(row.doc.spaceId);
       const pathMap = buildNodePathMap(row.spaceSlug, nodes);
       path = pathMap.get(row.nodeId);
     }
@@ -97,7 +96,6 @@ export class DrizzleDocumentRepository implements DocumentRepository {
       excerpt: row.doc.excerpt ?? undefined,
       coverImageUrl: row.doc.coverImageUrl ?? undefined,
       tags: row.doc.tags ?? [],
-      status: row.doc.status as DocumentStatus,
       viewCount: Number(row.doc.viewCount),
       lastViewedAt: row.doc.lastViewedAt?.toISOString(),
       publishedAt: row.doc.publishedAt?.toISOString(),
@@ -113,14 +111,8 @@ export class DrizzleDocumentRepository implements DocumentRepository {
       return null;
     }
 
-    const nextStatus: DocumentStatus = input.status ?? existing.status;
     const nextTitle = input.title !== undefined ? input.title.trim() : existing.title;
-    const nextPublishedAt =
-      nextStatus === "published"
-        ? existing.publishedAt
-          ? new Date(existing.publishedAt)
-          : new Date()
-        : null;
+    const nextPublishedAt = existing.publishedAt ? new Date(existing.publishedAt) : new Date();
 
     // 双视图一致性：切回 markdown 或通过 Markdown 保存时清空过期 richContent
     let nextFormat: DocumentContentFormat = input.contentFormat ?? existing.contentFormat;
@@ -149,7 +141,6 @@ export class DrizzleDocumentRepository implements DocumentRepository {
           excerpt: input.excerpt === undefined ? existing.excerpt ?? null : input.excerpt,
           coverImageUrl: input.coverImageUrl === undefined ? existing.coverImageUrl ?? null : input.coverImageUrl,
           tags: input.tags === undefined ? (existing.tags.length ? existing.tags : null) : input.tags.length ? input.tags : null,
-          status: nextStatus,
           publishedAt: nextPublishedAt,
           updatedAt: new Date()
         })
@@ -184,34 +175,30 @@ export class DrizzleDocumentRepository implements DocumentRepository {
       }
 
       // 同步日历事件索引
-      if (nextStatus !== "published" || !nextPublishedAt) {
-        await tx.delete(documentDateEvents).where(eq(documentDateEvents.documentId, id));
-      } else {
-        const [existingEvent] = await tx
-          .select({ id: documentDateEvents.id })
-          .from(documentDateEvents)
-          .where(eq(documentDateEvents.documentId, id))
-          .limit(1);
+      const [existingEvent] = await tx
+        .select({ id: documentDateEvents.id })
+        .from(documentDateEvents)
+        .where(eq(documentDateEvents.documentId, id))
+        .limit(1);
 
-        if (existingEvent) {
-          await tx
-            .update(documentDateEvents)
-            .set({
-              spaceId: existing.spaceId,
-              eventDate: nextPublishedAt,
-              title: nextTitle,
-              publishedAt: nextPublishedAt
-            })
-            .where(eq(documentDateEvents.documentId, id));
-        } else {
-          await tx.insert(documentDateEvents).values({
+      if (existingEvent) {
+        await tx
+          .update(documentDateEvents)
+          .set({
             spaceId: existing.spaceId,
-            documentId: id,
             eventDate: nextPublishedAt,
             title: nextTitle,
             publishedAt: nextPublishedAt
-          });
-        }
+          })
+          .where(eq(documentDateEvents.documentId, id));
+      } else {
+        await tx.insert(documentDateEvents).values({
+          spaceId: existing.spaceId,
+          documentId: id,
+          eventDate: nextPublishedAt,
+          title: nextTitle,
+          publishedAt: nextPublishedAt
+        });
       }
     });
 
@@ -219,7 +206,7 @@ export class DrizzleDocumentRepository implements DocumentRepository {
   }
 
   async listPublicDocuments(options: ListPublicDocumentsOptions = {}): Promise<PublicDocumentSummary[]> {
-    const conditions = [eq(spaces.visibility, "public"), eq(documents.status, "published")];
+    const conditions = [eq(spaces.visibility, "public")];
 
     if (options.spaceSlug) {
       conditions.push(eq(spaces.slug, options.spaceSlug));
@@ -251,7 +238,6 @@ export class DrizzleDocumentRepository implements DocumentRepository {
         excerpt: documents.excerpt,
         coverImageUrl: documents.coverImageUrl,
         tags: documents.tags,
-        status: documents.status,
         viewCount: documents.viewCount,
         lastViewedAt: documents.lastViewedAt,
         publishedAt: documents.publishedAt,
@@ -275,7 +261,7 @@ export class DrizzleDocumentRepository implements DocumentRepository {
     }
     const pathMaps = new Map<string, Map<string, string>>();
     for (const [spaceId, spaceSlug] of spaceMetaMap.entries()) {
-      const nodes = await this.nodeRepo.listNodesBySpace(spaceId, { includeUnpublished: false });
+      const nodes = await this.nodeRepo.listNodesBySpace(spaceId);
       pathMaps.set(spaceId, buildNodePathMap(spaceSlug, nodes));
     }
 
@@ -293,7 +279,6 @@ export class DrizzleDocumentRepository implements DocumentRepository {
       excerpt: row.excerpt ?? undefined,
       coverImageUrl: row.coverImageUrl ?? undefined,
       tags: row.tags ?? [],
-      status: row.status as DocumentStatus,
       viewCount: Number(row.viewCount),
       lastViewedAt: row.lastViewedAt?.toISOString(),
       publishedAt: row.publishedAt?.toISOString(),
@@ -335,7 +320,7 @@ export class DrizzleDocumentRepository implements DocumentRepository {
     }
     const pathMaps = new Map<string, Map<string, string>>();
     for (const [spaceId, spaceSlug] of spaceMetaMap.entries()) {
-      const nodes = await this.nodeRepo.listNodesBySpace(spaceId, { includeUnpublished: false });
+      const nodes = await this.nodeRepo.listNodesBySpace(spaceId);
       pathMaps.set(spaceId, buildNodePathMap(spaceSlug, nodes));
     }
 

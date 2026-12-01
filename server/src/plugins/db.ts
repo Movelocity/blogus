@@ -147,7 +147,6 @@ export async function ensureDatabaseSchema(client: postgres.Sql) {
       excerpt text,
       cover_image_url text,
       tags text[],
-      status varchar(24) NOT NULL DEFAULT 'draft',
       view_count bigint NOT NULL DEFAULT 0,
       last_viewed_at timestamptz,
       published_at timestamptz,
@@ -156,10 +155,10 @@ export async function ensureDatabaseSchema(client: postgres.Sql) {
     )
   `;
   await client`
-    CREATE INDEX IF NOT EXISTS documents_space_status_pub_idx ON documents(space_id, status, published_at DESC)
+    CREATE INDEX IF NOT EXISTS documents_space_pub_idx ON documents(space_id, published_at DESC)
   `;
   await client`
-    CREATE INDEX IF NOT EXISTS documents_public_views_idx ON documents(status, view_count DESC, published_at DESC)
+    CREATE INDEX IF NOT EXISTS documents_views_pub_idx ON documents(view_count DESC, published_at DESC)
   `;
 
   await client`
@@ -241,6 +240,26 @@ export async function ensureDatabaseSchema(client: postgres.Sql) {
   `;
   await client`
     CREATE INDEX IF NOT EXISTS document_date_events_space_id_idx ON document_date_events(space_id)
+  `;
+
+  // 文档不再区分草稿/发布状态，由所属空间可见性统一控制；幂等回填历史缺失发布时间与日历事件
+  await client`
+    UPDATE documents
+    SET published_at = created_at
+    WHERE published_at IS NULL
+  `;
+  await client`
+    INSERT INTO document_date_events (space_id, document_id, event_date, title, published_at)
+    SELECT
+      d.space_id,
+      d.id,
+      (COALESCE(d.published_at, d.created_at) AT TIME ZONE 'UTC')::date,
+      d.title,
+      COALESCE(d.published_at, d.created_at)
+    FROM documents d
+    WHERE NOT EXISTS (
+      SELECT 1 FROM document_date_events e WHERE e.document_id = d.id
+    )
   `;
 }
 

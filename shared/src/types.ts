@@ -144,7 +144,6 @@ export interface ImportTextCardPanesInput {
 
 export type SpaceVisibility = "public" | "private";
 export type SpaceNodeKind = "folder" | "doc" | "asset";
-export type DocumentStatus = "draft" | "published" | "archived";
 export type DocumentContentFormat = "markdown" | "lexical";
 
 export interface Space {
@@ -196,7 +195,6 @@ export interface SpaceNode {
   createdAt: string;
   updatedAt: string;
   /** 仅在树查询/列表查询中按需附加的轻量元信息 */
-  docStatus?: DocumentStatus;
   contentFormat?: DocumentContentFormat;
   assetMimeType?: string;
   assetSizeBytes?: number;
@@ -224,7 +222,6 @@ export interface CreateNodeInput {
   excerpt?: string | null;
   coverImageUrl?: string | null;
   tags?: string[];
-  status?: DocumentStatus;
   /** kind = 'asset' 时绑定的已上传资产 ID */
   assetId?: string;
 }
@@ -255,7 +252,6 @@ export interface SpaceDocument {
   excerpt?: string;
   coverImageUrl?: string;
   tags: string[];
-  status: DocumentStatus;
   viewCount: number;
   lastViewedAt?: string;
   publishedAt?: string;
@@ -275,7 +271,6 @@ export interface UpdateDocumentInput {
   excerpt?: string | null;
   coverImageUrl?: string | null;
   tags?: string[];
-  status?: DocumentStatus;
   assetIds?: string[];
 }
 
@@ -320,7 +315,6 @@ export interface FsEntry {
   spaceSlug?: string;
   visibility?: SpaceVisibility;
   docId?: string;
-  docStatus?: DocumentStatus;
   contentFormat?: DocumentContentFormat;
   assetId?: string;
   mimeType?: string;

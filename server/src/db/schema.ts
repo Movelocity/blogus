@@ -159,7 +159,6 @@ export const documents = pgTable(
     excerpt: text("excerpt"),
     coverImageUrl: text("cover_image_url"),
     tags: text("tags").array(),
-    status: varchar("status", { length: 24 }).default("draft").notNull(),
     viewCount: bigint("view_count", { mode: "number" }).default(0).notNull(),
     lastViewedAt: timestamp("last_viewed_at", { withTimezone: true }),
     publishedAt: timestamp("published_at", { withTimezone: true }),
@@ -167,8 +166,8 @@ export const documents = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull()
   },
   (table) => [
-    index("documents_space_status_pub_idx").on(table.spaceId, table.status, table.publishedAt),
-    index("documents_public_views_idx").on(table.status, table.viewCount, table.publishedAt)
+    index("documents_space_pub_idx").on(table.spaceId, table.publishedAt),
+    index("documents_views_pub_idx").on(table.viewCount, table.publishedAt)
   ]
 );
 

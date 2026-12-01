@@ -29,7 +29,7 @@ export function ArchivePage() {
 
   useEffect(() => {
     setLoading(true);
-    // 聚合所有公开空间的已发布文档摘要
+    // 聚合所有公开空间的文档摘要
     listPublicDocuments()
       .then((result) => {
         setPosts(sortPostsByPublishedDate(result.documents));
@@ -203,9 +203,9 @@ export function ArchivePage() {
           <p className="m-0 font-mono text-[11px] uppercase tracking-[0.32em] text-dim-foreground">
             00 · EMPTY ARCHIVE
           </p>
-          <h2 className="m-0 mt-3 text-xl font-light tracking-tight text-foreground">暂无已发布文章</h2>
+          <h2 className="m-0 mt-3 text-xl font-light tracking-tight text-foreground">暂无公开文章</h2>
           <p className="m-0 mt-2 text-sm leading-relaxed text-muted-foreground">
-            第一篇文章发布后，这里会自动按年月生成完整索引。
+            在公开知识库中创建文章后，这里会自动按年月生成完整索引。
           </p>
         </section>
       ) : null}
