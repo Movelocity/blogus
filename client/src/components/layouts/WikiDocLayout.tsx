@@ -67,7 +67,7 @@ export function WikiDocLayout() {
           </div>
         )}
 
-        <div className="v2-index-content min-w-0 flex-1 pb-24 pt-14 max-xl:pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))]">
+        <div className="v2-index-content min-w-0 flex-1 pb-24 pt-16 max-xl:pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))]">
           {hasToc ? (
             <div className="v2-index-left max-xl:hidden">
               <div className="v2-sider-wrapper">{desktopToc}</div>

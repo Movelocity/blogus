@@ -53,9 +53,7 @@ export function LandingPage() {
         <RoutePortals />
       </main>
 
-      <div className="lp-footer-shell">
-        <Footer variant="landing" />
-      </div>
+      <Footer variant="landing" />
     </div>
   );
 }
