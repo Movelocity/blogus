@@ -4,7 +4,14 @@ import { IcpLink } from "./IcpLink";
 import { siteConfig } from "../config/site";
 import { refreshSession } from "../lib/api";
 
-export function Footer({ compact = false }: { compact?: boolean }) {
+export function Footer({
+  compact = false,
+  variant = "default",
+}: {
+  compact?: boolean;
+  variant?: "default" | "landing";
+} = {}) {
+  void compact;
   const [loggedIn, setLoggedIn] = useState(false);
 
   useEffect(() => {
@@ -15,30 +22,53 @@ export function Footer({ compact = false }: { compact?: boolean }) {
     { name: "图片编辑器", to: "/tools/image-editor" },
     { name: "富文本编辑器", to: "/tools/rich-editor" },
     ...(loggedIn ? [{ name: "卡片笔记", to: "/tools/text-cards" }] : []),
-    { name: "编辑文章", to: "/admin" }
+    { name: "编辑文章", to: "/admin" },
   ];
 
-  // if (compact)
-  //   return (
-  //     <footer className="border-t border-foreground/10 px-6 py-10 lg:px-10">
-  //       <div className="mx-auto flex max-w-6xl flex-col gap-5 text-sm text-muted-foreground md:flex-row md:items-center md:justify-between">
-  //         <span>
-  //           &copy; {new Date().getFullYear()} {siteConfig.footer.copyright}
-  //         </span>
-  //         <IcpLink />
-  //         <div className="flex flex-wrap gap-6">
-  //           <Link className="hover:text-foreground" to="/posts">
-  //             文章
-  //           </Link>
-  //           {toolLinks.map((link) => (
-  //             <Link key={link.to} className="hover:text-foreground" to={link.to}>
-  //               {link.name}
-  //             </Link>
-  //           ))}
-  //         </div>
-  //       </div>
-  //     </footer>
-  //   );
+  if (variant === "landing") {
+    return (
+      <footer className="lp-footer">
+        <div className="lp-footer-inner">
+          <div className="lp-footer-row lp-footer-tools">
+            <span className="lp-footer-kicker">UTILITIES · WORKBENCH</span>
+            <nav className="lp-footer-links" aria-label="工具与管理">
+              {toolLinks.map((link) => (
+                <Link key={link.to} to={link.to} className="lp-footer-link">
+                  <span>{link.name}</span>
+                  <span className="lp-footer-ext" aria-hidden="true">
+                    ↗
+                  </span>
+                </Link>
+              ))}
+            </nav>
+          </div>
+
+          <div className="lp-footer-row lp-footer-meta">
+            <span className="lp-footer-copy">
+              &copy; {new Date().getFullYear()} {siteConfig.name}
+            </span>
+
+            <IcpLink className="lp-footer-icp" />
+
+            <div className="lp-footer-right">
+              <span className="lp-footer-sign">
+                <span className="lp-footer-dot" aria-hidden="true" />
+                LOOK UP.
+              </span>
+              <button
+                type="button"
+                className="lp-footer-top"
+                onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+                aria-label="回到顶部"
+              >
+                TOP ↑
+              </button>
+            </div>
+          </div>
+        </div>
+      </footer>
+    );
+  }
 
   return (
     <footer className="border-t border-foreground/10 text-muted-foreground">
@@ -57,7 +87,7 @@ export function Footer({ compact = false }: { compact?: boolean }) {
               {[
                 { name: "全部文章", to: "/posts" },
                 { name: "时间线", to: "/timeline" },
-                { name: "随手记", to: "/notes" }
+                { name: "随手记", to: "/notes" },
               ].map((link) => (
                 <li key={link.to}>
                   <Link
