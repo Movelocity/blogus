@@ -12,10 +12,8 @@ import {
   FloppyDiskIcon,
   FolderIcon,
   FolderPlusIcon,
-  GlobeIcon,
   ImageIcon,
   ListIcon,
-  LockSimpleIcon,
   NotePencilIcon,
   PencilSimpleIcon,
   PlusIcon,
@@ -30,8 +28,7 @@ import type {
   SpaceAsset,
   SpaceDocument,
   SpaceNode,
-  SpaceNodeTreeItem,
-  SpaceVisibility
+  SpaceNodeTreeItem
 } from "@blogus/shared";
 import type { LexicalEditor, SerializedEditorState } from "lexical";
 import {
@@ -42,7 +39,6 @@ import {
   resolveSpacePath,
   tryWhoami,
   updateDocument,
-  updateSpace,
   updateSpaceNode,
   uploadSpaceAsset
 } from "../lib/spaces-api";
@@ -524,18 +520,6 @@ export function SpaceWorkspacePage() {
     }
   };
 
-  const handleToggleSpaceVisibility = async () => {
-    if (!space) return;
-    const next: SpaceVisibility = space.visibility === "public" ? "private" : "public";
-    try {
-      const res = await updateSpace(space.id, { visibility: next });
-      setSpace(res.space);
-      notify(`空间已设为${next === "public" ? "公开" : "私有"}`, "success");
-    } catch (cause) {
-      notify(cause instanceof Error ? cause.message : "切换权限失败", "error");
-    }
-  };
-
   const filteredTree = useMemo(() => {
     const q = treeFilter.trim().toLowerCase();
     if (!q) return tree;
@@ -580,10 +564,10 @@ export function SpaceWorkspacePage() {
       <div className="site-canvas flex h-[100dvh] flex-col items-center justify-center gap-4 px-6 text-center">
         <p className="text-lg font-medium text-foreground">{error}</p>
         <Link
-          to="/spaces"
+          to={user ? "/admin" : "/posts"}
           className="rounded-full bg-primary px-5 py-2 text-sm font-medium text-primary-foreground"
         >
-          返回知识库列表
+          {user ? "返回知识库管理" : "返回文章列表"}
         </Link>
       </div>
     );
@@ -606,9 +590,9 @@ export function SpaceWorkspacePage() {
       >
         <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-3">
           <Link
-            to="/spaces"
+            to={user ? "/admin" : "/posts"}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-            title="返回全部知识库"
+            title={user ? "返回知识库管理" : "返回文章列表"}
           >
             <ArrowLeftIcon className="h-4 w-4" />
           </Link>
@@ -617,30 +601,6 @@ export function SpaceWorkspacePage() {
             {space?.icon && <span className="text-base">{space.icon}</span>}
             <span className="truncate text-sm font-semibold text-foreground">{space?.name}</span>
           </Link>
-
-          {space && (
-            <button
-              type="button"
-              disabled={!canEdit}
-              onClick={() => void handleToggleSpaceVisibility()}
-              title={canEdit ? "点击切换空间公开/私有" : undefined}
-              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                space.visibility === "public"
-                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
-                  : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-              } ${canEdit ? "cursor-pointer hover:opacity-80" : "cursor-default"}`}
-            >
-              {space.visibility === "public" ? (
-                <>
-                  <GlobeIcon className="h-3 w-3" /> 公开
-                </>
-              ) : (
-                <>
-                  <LockSimpleIcon className="h-3 w-3" /> 私有
-                </>
-              )}
-            </button>
-          )}
         </div>
 
         <div className="flex items-center gap-1.5 border-b border-border/60 px-3 py-2">

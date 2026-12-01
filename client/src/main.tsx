@@ -1,6 +1,6 @@
 import { StrictMode, Suspense, lazy, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Route, Routes } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { BlogLayout } from "./components/layouts/BlogLayout";
 import { ScrollToTop } from "./components/ScrollToTop";
 import { SessionWatcher } from "./components/SessionWatcher";
@@ -10,9 +10,6 @@ import "./tailwind.css";
 // 把每个页面拆成独立 chunk，访问时才下载。
 const LandingPage = lazy(() =>
   import("./pages/LandingPage").then((m) => ({ default: m.LandingPage })),
-);
-const SpacesPage = lazy(() =>
-  import("./pages/SpacesPage").then((m) => ({ default: m.SpacesPage })),
 );
 const SpaceWorkspacePage = lazy(() =>
   import("./pages/SpaceWorkspacePage").then((m) => ({ default: m.SpaceWorkspacePage })),
@@ -82,12 +79,12 @@ function App() {
         <Routes>
           <Route element={<LandingPage />} path="/" />
           <Route element={<BlogLayout />}>
-            <Route element={<SpacesPage />} path="/spaces" />
             <Route element={<ArchivePage />} path="/posts" />
             <Route element={<CalendarPage />} path="/timeline" />
             <Route element={<NotesPage />} path="/notes" />
             <Route element={<LoginPage />} path="/login" />
           </Route>
+          <Route element={<Navigate replace to="/admin" />} path="/spaces" />
           <Route element={<SpaceWorkspacePage />} path="/spaces/:spaceSlug" />
           <Route element={<SpaceWorkspacePage />} path="/spaces/:spaceSlug/*" />
           <Route element={<AdminPage />} path="/admin" />
