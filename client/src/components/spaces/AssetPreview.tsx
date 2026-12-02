@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { CodeIcon, CopyIcon, EyeIcon, FileIcon, TableIcon } from "@phosphor-icons/react";
+import {
+  ArrowsOutSimpleIcon,
+  CodeIcon,
+  CopyIcon,
+  EyeIcon,
+  FileIcon,
+  LinkSimpleIcon,
+  TableIcon
+} from "@phosphor-icons/react";
 import type { SpaceAsset } from "@blogus/shared";
 import hljs from "highlight.js/lib/common";
 import { analyzeMarkdown, MarkdownView, preloadKaTeX } from "../../lib/markdown";
@@ -159,10 +167,14 @@ function HighlightedCode({ code, language }: { code: string; language: string })
 
 export function AssetPreview({
   asset,
-  onNotify
+  onNotify,
+  fullscreen = false,
+  fullscreenHref
 }: {
   asset: SpaceAsset;
   onNotify: (message: string, tone?: "info" | "success" | "error") => void;
+  fullscreen?: boolean;
+  fullscreenHref?: string;
 }) {
   const spec = useMemo(() => detectPreviewSpec(asset), [asset]);
   const [text, setText] = useState<string | null>(null);
@@ -243,7 +255,22 @@ export function AssetPreview({
     onNotify(ok ? "已复制文件内容" : "复制失败", ok ? "success" : "error");
   };
 
+  const handleCopyFullscreenUrl = async () => {
+    if (!fullscreenHref) return;
+    const url =
+      typeof window !== "undefined" ? new URL(fullscreenHref, window.location.origin).toString() : fullscreenHref;
+    const ok = await copyText(url);
+    onNotify(ok ? "已复制全屏分享链接" : "复制失败", ok ? "success" : "error");
+  };
+
   if (spec.kind === "image") {
+    if (fullscreen) {
+      return (
+        <div className="fixed inset-0 flex items-center justify-center bg-black p-4">
+          <img src={asset.url} alt={asset.filename} className="max-h-full max-w-full object-contain" />
+        </div>
+      );
+    }
     return (
       <div className="mt-6 flex items-center justify-center rounded-2xl border border-border bg-muted/20 p-6">
         <img
@@ -269,7 +296,13 @@ export function AssetPreview({
 
   if (loading) {
     return (
-      <div className="mt-6 rounded-2xl border border-border bg-muted/20 py-16 text-center font-mono text-xs text-muted-foreground">
+      <div
+        className={
+          fullscreen
+            ? "fixed inset-0 flex items-center justify-center bg-background font-mono text-xs text-muted-foreground"
+            : "mt-6 rounded-2xl border border-border bg-muted/20 py-16 text-center font-mono text-xs text-muted-foreground"
+        }
+      >
         正在加载文件预览...
       </div>
     );
@@ -277,9 +310,26 @@ export function AssetPreview({
 
   if (error || text === null) {
     return (
-      <div className="mt-6 rounded-2xl border border-border bg-muted/20 px-6 py-12 text-center text-sm text-muted-foreground">
+      <div
+        className={
+          fullscreen
+            ? "fixed inset-0 flex items-center justify-center bg-background px-6 text-center text-sm text-muted-foreground"
+            : "mt-6 rounded-2xl border border-border bg-muted/20 px-6 py-12 text-center text-sm text-muted-foreground"
+        }
+      >
         {error || "无法读取文件内容"}
       </div>
+    );
+  }
+
+  if (fullscreen && spec.kind === "html") {
+    return (
+      <iframe
+        srcDoc={text}
+        sandbox="allow-scripts allow-forms allow-popups"
+        title={asset.filename}
+        className="fixed inset-0 block h-[100dvh] w-screen border-0 bg-white"
+      />
     );
   }
 
@@ -358,6 +408,28 @@ export function AssetPreview({
             <CopyIcon className="h-3.5 w-3.5" />
             复制内容
           </button>
+
+          {spec.kind === "html" && fullscreenHref && (
+            <>
+              <button
+                type="button"
+                onClick={() => void handleCopyFullscreenUrl()}
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-border px-2.5 text-xs text-muted-foreground hover:text-foreground"
+              >
+                <LinkSimpleIcon className="h-3.5 w-3.5" />
+                复制全屏链接
+              </button>
+              <a
+                href={fullscreenHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-accent/50 bg-accent/10 px-2.5 text-xs font-medium text-foreground transition hover:bg-accent/20"
+              >
+                <ArrowsOutSimpleIcon className="h-3.5 w-3.5" />
+                全屏打开
+              </a>
+            </>
+          )}
         </div>
       </div>
 
@@ -376,7 +448,7 @@ export function AssetPreview({
           <div className="overflow-hidden rounded-2xl border border-border bg-white shadow-xs">
             <iframe
               srcDoc={text}
-              sandbox="allow-scripts"
+              sandbox="allow-scripts allow-forms allow-popups"
               title={asset.filename}
               className="block h-[72vh] w-full border-0 bg-white"
             />

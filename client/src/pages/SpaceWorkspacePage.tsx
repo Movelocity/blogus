@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   ArrowLeftIcon,
   ArrowsLeftRightIcon,
@@ -235,6 +235,8 @@ function TreeBranch({
 
 export function SpaceWorkspacePage() {
   const { spaceSlug = "", "*": wildcardPath = "" } = useParams();
+  const [searchParams] = useSearchParams();
+  const isFullscreen = searchParams.get("fullscreen") === "1";
   const navigate = useNavigate();
   const { toasts, dismiss, notify } = useToast();
 
@@ -313,7 +315,13 @@ export function SpaceWorkspacePage() {
   const canEdit = Boolean(user && space && (user.role === "admin" || user.id === space.ownerId));
 
   useDocumentTitle(
-    doc ? formatPostPageTitle(doc.title) : space ? formatPostPageTitle(space.name) : undefined
+    doc
+      ? formatPostPageTitle(doc.title)
+      : asset
+        ? node?.title || asset.filename
+        : space
+          ? formatPostPageTitle(space.name)
+          : undefined
   );
 
   const loadWorkspace = useCallback(async () => {
@@ -321,6 +329,19 @@ export function SpaceWorkspacePage() {
     setLoading(true);
     setEditing(false);
     try {
+      if (isFullscreen) {
+        const resolved = await resolveSpacePath(spaceSlug, wildcardPath);
+        setSpace(resolved.space);
+        setNode(resolved.node);
+        setAncestors(resolved.ancestors);
+        setChildren(resolved.children);
+        setDoc(resolved.document ?? null);
+        setAsset(resolved.asset ?? null);
+        setCurrentPath(resolved.path);
+        setError(null);
+        return;
+      }
+
       const [currentUser, treeRes, resolved] = await Promise.all([
         tryWhoami(),
         getSpaceTree(spaceSlug),
@@ -349,7 +370,7 @@ export function SpaceWorkspacePage() {
     } finally {
       setLoading(false);
     }
-  }, [spaceSlug, wildcardPath]);
+  }, [spaceSlug, wildcardPath, isFullscreen]);
 
   useEffect(() => {
     void loadWorkspace();
@@ -749,6 +770,15 @@ export function SpaceWorkspacePage() {
           {user ? "返回知识库管理" : "返回文章列表"}
         </Link>
       </div>
+    );
+  }
+
+  if (isFullscreen && asset && !error) {
+    return (
+      <>
+        <AssetPreview asset={asset} onNotify={notify} fullscreen />
+        <ToastView toasts={toasts} onDismiss={dismiss} />
+      </>
     );
   }
 
@@ -1181,7 +1211,11 @@ export function SpaceWorkspacePage() {
                 </div>
               </div>
 
-              <AssetPreview asset={asset} onNotify={notify} />
+              <AssetPreview
+                asset={asset}
+                onNotify={notify}
+                fullscreenHref={`${buildSpaceDocHref(currentPath)}?fullscreen=1`}
+              />
             </div>
           ) : (
             /* 空间根或文件夹视图 */
