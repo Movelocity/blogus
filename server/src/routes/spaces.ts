@@ -98,7 +98,9 @@ export function createSpaceRoutes(
 
         const allNodes = await repos.nodes.listNodesBySpace(space.id);
         const children = allNodes.filter((n) => n.parentId === resolved.node.id);
-        const document = resolved.node.docId ? await repos.documents.getDocumentById(resolved.node.docId) : null;
+        const document = resolved.node.docId
+          ? await repos.documents.getDocumentById(resolved.node.docId, request.currentUser)
+          : null;
         const asset = resolved.node.assetId ? await repos.assets.getAssetById(resolved.node.assetId) : null;
 
         return {

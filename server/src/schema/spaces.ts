@@ -113,3 +113,11 @@ export const fsRmQuerySchema = z.object({
     .transform((v) => v === true || v === "true")
     .default(false)
 });
+
+export const fsLinksQuerySchema = z.object({
+  path: z.string().min(1),
+  check: z
+    .union([z.boolean(), z.enum(["true", "false"])])
+    .transform((v) => v === true || v === "true")
+    .default(false)
+});

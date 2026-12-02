@@ -70,7 +70,8 @@ scripts/      部署相关脚本
 | 页面 | 说明 |
 | --- | --- |
 | `/` | 首页展示页 |
-| `/spaces/:spaceSlug/*` | 飞书式文档空间工作台：左侧树形目录（文档可挂子文档/图片/文件）、Markdown 与 Lexical 富文本双视图编辑 |
+| `/spaces/:spaceSlug/*` | 飞书式文档空间工作台：左侧树形目录（文档可挂子文档/图片/文件）、Markdown 与 Lexical 富文本双视图编辑、站内双向关联面板 |
+| `/n/:nodeId` | 空间节点永久短链：无论节点如何重命名、移动或跨空间迁移，自动重定向至最新路径 |
 | `/posts` | 跨公开空间的全部文章归档与检索索引 |
 | `/timeline` | 跨公开空间的按日期浏览日历视图 |
 | `/notes` | 按日锚定的轻量笔记：公开页 + 登录管理（编辑器/归档/标签/日历筛选/搜索） |
@@ -92,7 +93,8 @@ scripts/      部署相关脚本
 | `blogus-cli space ls/create/set/rm` | 管理文档空间及公开/私有权限 |
 | `blogus-cli ls / tree / stat` | 以文件系统视角浏览空间、目录、文档与资产（支持 `--json`） |
 | `blogus-cli cat / write / mkdir` | 读取或写入文档 Markdown、创建目录（支持 `-p` 与 stdin） |
-| `blogus-cli put / get / mv / rm` | 上传/下载图片与文件、移动/重命名/跨空间迁移、递归删除 |
+| `blogus-cli put / get / mv / rm` | 上传/下载图片与文件、移动/重命名/跨空间迁移（自动同步站内引用）、递归删除 |
+| `blogus-cli links <path>` | 查看文档正向引用与反向链接，或加 `--check` 巡检空间/目录下的悬空断链 |
 | `blogus-cli upload <path>` | 上传文件并打印 URL |
 
 无参 `blogus-cli login` 会打开浏览器到前端 `/cli-auth` 授权页，在 `127.0.0.1` 随机端口接收回调并把 token 写入 `~/.blogus-cli/config.json`：
@@ -115,10 +117,10 @@ blogus-cli login
 | `POST /api/auth/logout` | 登出 |
 | `GET/POST /api/auth/invites` | 邀请码管理 |
 | `GET/POST/PATCH/DELETE /api/spaces` | 文档空间管理、`/:slug/tree` 目录树与 `/:slug/resolve` 路径解析 |
-| `POST/PATCH/DELETE /api/nodes` | 空间节点增删改与拖拽重排 |
-| `GET/PATCH /api/documents/:id` | 文档读写、Markdown / Lexical 富文本双视图与资产引用同步 |
+| `POST/PATCH/DELETE /api/nodes` | 空间节点增删改、拖拽重排、迁移自动修链与 `/:id/locate` 节点路径定位 |
+| `GET/PATCH /api/documents/:id` | 文档读写、Markdown / Lexical 富文本双视图、双向链接关联与资产引用同步 |
 | `POST/GET/DELETE /api/assets` | 空间图片/文件上传与 `/:id/raw` 权限受控读取 |
-| `GET/POST/PUT/DELETE /api/fs/*` | 类文件系统路径接口（`ls/tree/stat/read/mkdir/write/put/move/rm`） |
+| `GET/POST/PUT/DELETE /api/fs/*` | 类文件系统路径接口（`ls/tree/stat/read/links/mkdir/write/put/move/rm`） |
 | `GET /api/public/documents` | 跨公开空间聚合公开文档索引 |
 | `GET /api/public/calendar` | 跨公开空间聚合日历索引 |
 | `POST /api/upload` | 上传文件 |

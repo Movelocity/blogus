@@ -8,6 +8,9 @@ import type {
   CurrentUser,
   DocumentCalendarMonthIndex,
   DocumentContentFormat,
+  DocumentLinkItem,
+  DocumentLinksSummary,
+  FsBrokenLinkEntry,
   PublicDocumentSummary,
   Space,
   SpaceAsset,
@@ -20,9 +23,15 @@ import type {
 import multipart from "@fastify/multipart";
 import Fastify from "fastify";
 import { apiErrorHandler, sendApiError } from "../http/errors.js";
+import {
+  extractInternalLinkPaths,
+  rewriteLexicalInternalLinks,
+  rewriteMarkdownInternalLinks
+} from "../lib/space-links.js";
 import type { AssetRepository, CreateAssetRecordInput } from "../repositories/assets.js";
 import { buildAssetRawUrl } from "../repositories/assets.js";
 import type { DocumentRepository, ListPublicDocumentsOptions } from "../repositories/documents.js";
+import type { NodeLinkRepository } from "../repositories/node-links.js";
 import type { DeleteNodeResult, ResolvedNodePath, SpaceNodeRepository } from "../repositories/space-nodes.js";
 import { buildNodePathMap, normalizeNodeName } from "../repositories/space-nodes.js";
 import type { SpaceRepository } from "../repositories/spaces.js";
@@ -35,13 +44,50 @@ import { createPublicRoutes } from "./public.js";
 import { createSpaceRoutes } from "./spaces.js";
 
 class InMemorySpaceStore
-  implements SpaceRepository, SpaceNodeRepository, DocumentRepository, AssetRepository
+  implements SpaceRepository, SpaceNodeRepository, DocumentRepository, AssetRepository, NodeLinkRepository
 {
   readonly spaces = new Map<string, Space>();
   readonly nodes = new Map<string, SpaceNode>();
   readonly docs = new Map<string, SpaceDocument>();
   readonly assets = new Map<string, SpaceAsset>();
   readonly blobs = new Map<string, Buffer>();
+  readonly linkEdges: Array<{ sourceDocId: string; targetNodeId: string | null; targetPath: string }> = [];
+
+  private buildAllPathIndex() {
+    const pathToNodeId = new Map<string, string>();
+    const nodeIdToPath = new Map<string, string>();
+    const docIdToNodeId = new Map<string, string>();
+
+    for (const sp of this.spaces.values()) {
+      const sNodes = Array.from(this.nodes.values()).filter((n) => n.spaceId === sp.id);
+      const pMap = buildNodePathMap(sp.slug, sNodes);
+      for (const [nid, vp] of pMap.entries()) {
+        pathToNodeId.set(vp, nid);
+        nodeIdToPath.set(nid, vp);
+      }
+      for (const n of sNodes) {
+        if (n.docId) docIdToNodeId.set(n.docId, n.id);
+      }
+    }
+    return { pathToNodeId, nodeIdToPath, docIdToNodeId };
+  }
+
+  private syncDocLinks(docId: string, docPath: string | undefined, content: string, richContent?: unknown) {
+    for (let i = this.linkEdges.length - 1; i >= 0; i--) {
+      if (this.linkEdges[i].sourceDocId === docId) {
+        this.linkEdges.splice(i, 1);
+      }
+    }
+    if (!docPath) return;
+    const idx = this.buildAllPathIndex();
+    for (const tp of extractInternalLinkPaths(content, docPath, richContent)) {
+      this.linkEdges.push({
+        sourceDocId: docId,
+        targetNodeId: idx.pathToNodeId.get(tp) ?? null,
+        targetPath: tp
+      });
+    }
+  }
 
   async listSpaces(user?: CurrentUser): Promise<Space[]> {
     return Array.from(this.spaces.values())
@@ -221,6 +267,23 @@ class InMemorySpaceStore
       updatedAt: now
     };
     this.nodes.set(node.id, node);
+    const idx = this.buildAllPathIndex();
+    const createdPath = idx.nodeIdToPath.get(node.id);
+    if (createdPath) {
+      for (const edge of this.linkEdges) {
+        if (edge.targetNodeId === null && edge.targetPath === createdPath) {
+          edge.targetNodeId = node.id;
+        }
+      }
+      if (node.kind === "doc" && node.docId) {
+        this.syncDocLinks(
+          node.docId,
+          createdPath,
+          input.content ?? "",
+          input.contentFormat === "lexical" ? input.richContent : undefined
+        );
+      }
+    }
     return (await this.getNodeById(node.id))!;
   }
 
@@ -231,6 +294,24 @@ class InMemorySpaceStore
     const movingSpace = targetSpaceId !== existing.spaceId;
     const targetParentId = input.parentId === undefined ? (movingSpace ? null : existing.parentId) : input.parentId;
     const targetName = input.name !== undefined ? normalizeNodeName(input.name) : existing.name;
+    const pathChanging = movingSpace || targetParentId !== existing.parentId || targetName !== existing.name;
+
+    const oldIdx = this.buildAllPathIndex();
+    const movedNodeIds: string[] = [];
+    const movedDocIds: string[] = [];
+    if (pathChanging) {
+      const stack = [id];
+      while (stack.length > 0) {
+        const curId = stack.pop()!;
+        const cur = this.nodes.get(curId);
+        if (!cur) continue;
+        movedNodeIds.push(curId);
+        if (cur.docId) movedDocIds.push(cur.docId);
+        for (const child of this.nodes.values()) {
+          if (child.parentId === curId) stack.push(child.id);
+        }
+      }
+    }
 
     if (movingSpace) {
       const stack = [id];
@@ -263,6 +344,67 @@ class InMemorySpaceStore
       updatedAt: new Date().toISOString()
     };
     this.nodes.set(id, updated);
+
+    if (pathChanging) {
+      const newIdx = this.buildAllPathIndex();
+      const movedPathMap = new Map<string, string>();
+      for (const nid of movedNodeIds) {
+        const oldP = oldIdx.nodeIdToPath.get(nid);
+        const newP = newIdx.nodeIdToPath.get(nid);
+        if (oldP && newP && oldP !== newP) movedPathMap.set(oldP, newP);
+      }
+
+      if (movedPathMap.size > 0) {
+        const affectedDocIds = new Set<string>(movedDocIds);
+        for (const edge of this.linkEdges) {
+          if (
+            (edge.targetNodeId && movedNodeIds.includes(edge.targetNodeId)) ||
+            movedPathMap.has(edge.targetPath)
+          ) {
+            affectedDocIds.add(edge.sourceDocId);
+          }
+        }
+
+        const resolveMovedTargetPath = (p: string) => {
+          const exact = movedPathMap.get(p);
+          if (exact) return exact;
+          for (const [op, np] of movedPathMap.entries()) {
+            if (p.startsWith(`${op}/`)) return `${np}${p.slice(op.length)}`;
+          }
+          return p;
+        };
+
+        for (const docId of affectedDocIds) {
+          const doc = this.docs.get(docId);
+          if (!doc) continue;
+          const oldNid = oldIdx.docIdToNodeId.get(docId);
+          const newNid = newIdx.docIdToNodeId.get(docId);
+          const newDocPath = newNid ? newIdx.nodeIdToPath.get(newNid) : undefined;
+          if (!newDocPath) continue;
+          const oldDocPath = (oldNid ? oldIdx.nodeIdToPath.get(oldNid) : undefined) ?? newDocPath;
+
+          const ctx = { oldDocPath, newDocPath, resolveMovedTargetPath };
+          const mdRes = rewriteMarkdownInternalLinks(doc.content, ctx);
+          const richRes = rewriteLexicalInternalLinks(doc.richContent, ctx);
+
+          if (mdRes.changed || richRes.changed) {
+            this.docs.set(docId, {
+              ...doc,
+              content: mdRes.content,
+              ...(richRes.changed ? { richContent: richRes.richContent } : {})
+              // preserve updatedAt intentionally
+            });
+          }
+          this.syncDocLinks(
+            docId,
+            newDocPath,
+            mdRes.content,
+            richRes.changed ? richRes.richContent : doc.richContent
+          );
+        }
+      }
+    }
+
     return this.getNodeById(id);
   }
 
@@ -289,6 +431,14 @@ class InMemorySpaceStore
     const deletedObjectKeys: string[] = [];
     for (const node of subtree) {
       this.nodes.delete(node.id);
+      for (let i = this.linkEdges.length - 1; i >= 0; i--) {
+        if (this.linkEdges[i].targetNodeId === node.id) {
+          this.linkEdges[i].targetNodeId = null;
+        }
+        if (node.docId && this.linkEdges[i].sourceDocId === node.docId) {
+          this.linkEdges.splice(i, 1);
+        }
+      }
       if (node.docId) this.docs.delete(node.docId);
       if (node.assetId) {
         const asset = this.assets.get(node.assetId);
@@ -302,7 +452,7 @@ class InMemorySpaceStore
     return { deleted: true, deletedObjectKeys };
   }
 
-  async getDocumentById(id: string): Promise<SpaceDocument | null> {
+  async getDocumentById(id: string, viewer?: CurrentUser): Promise<SpaceDocument | null> {
     const doc = this.docs.get(id);
     if (!doc) return null;
     const space = this.spaces.get(doc.spaceId);
@@ -312,17 +462,23 @@ class InMemorySpaceStore
       const all = await this.listNodesBySpace(space.id);
       path = buildNodePathMap(space.slug, all).get(node.id);
     }
+    const links = await this.getDocumentLinksSummary(id, node?.id, viewer);
     return {
       ...doc,
       spaceSlug: space?.slug,
       spaceName: space?.name,
       spaceVisibility: space?.visibility,
       nodeId: node?.id,
-      path
+      path,
+      links
     };
   }
 
-  async updateDocument(id: string, input: UpdateDocumentInput): Promise<SpaceDocument | null> {
+  async updateDocument(
+    id: string,
+    input: UpdateDocumentInput,
+    viewer?: CurrentUser
+  ): Promise<SpaceDocument | null> {
     const existing = this.docs.get(id);
     if (!existing) return null;
     let contentFormat = input.contentFormat ?? existing.contentFormat;
@@ -349,7 +505,16 @@ class InMemorySpaceStore
       updatedAt: new Date().toISOString()
     };
     this.docs.set(id, updated);
-    return this.getDocumentById(id);
+    const idx = this.buildAllPathIndex();
+    const nid = idx.docIdToNodeId.get(id);
+    const docPath = nid ? idx.nodeIdToPath.get(nid) : undefined;
+    this.syncDocLinks(
+      id,
+      docPath,
+      updated.content,
+      updated.contentFormat === "lexical" ? updated.richContent : undefined
+    );
+    return this.getDocumentById(id, viewer);
   }
 
   async listPublicDocuments(options: ListPublicDocumentsOptions = {}): Promise<PublicDocumentSummary[]> {
@@ -361,7 +526,7 @@ class InMemorySpaceStore
       if (options.tag && !doc.tags.includes(options.tag)) continue;
       const full = await this.getDocumentById(doc.id);
       if (!full) continue;
-      const { content: _c, richContent: _r, assets: _a, ...summary } = full;
+      const { content: _c, richContent: _r, assets: _a, links: _l, ...summary } = full;
       results.push(summary);
     }
     if (options.sort === "view_count") {
@@ -413,6 +578,102 @@ class InMemorySpaceStore
     if (!existing) return null;
     this.assets.delete(id);
     return existing;
+  }
+
+  async getDocumentLinksSummary(
+    docId: string,
+    nodeId: string | undefined,
+    viewer?: CurrentUser
+  ): Promise<DocumentLinksSummary> {
+    const idx = this.buildAllPathIndex();
+    const outbound: DocumentLinkItem[] = [];
+    for (const edge of this.linkEdges) {
+      if (edge.sourceDocId !== docId) continue;
+      if (edge.targetNodeId) {
+        const tNode = this.nodes.get(edge.targetNodeId);
+        const tSpace = tNode ? this.spaces.get(tNode.spaceId) : undefined;
+        if (!tNode || !tSpace || !canReadSpace(tSpace, viewer)) continue;
+        outbound.push({
+          nodeId: tNode.id,
+          docId: tNode.docId,
+          title: tNode.title,
+          path: idx.nodeIdToPath.get(tNode.id) ?? edge.targetPath,
+          spaceSlug: tSpace.slug,
+          spaceName: tSpace.name,
+          spaceVisibility: tSpace.visibility,
+          kind: tNode.kind
+        });
+      } else {
+        const slug = edge.targetPath.split("/").filter(Boolean)[0];
+        const tSpace = slug ? Array.from(this.spaces.values()).find((s) => s.slug === slug) : undefined;
+        if (!tSpace || !canReadSpace(tSpace, viewer)) continue;
+        const segs = edge.targetPath.split("/").filter(Boolean);
+        outbound.push({
+          title: segs[segs.length - 1] ?? edge.targetPath,
+          path: edge.targetPath,
+          spaceSlug: tSpace.slug,
+          spaceName: tSpace.name,
+          spaceVisibility: tSpace.visibility,
+          kind: "doc",
+          broken: true
+        });
+      }
+    }
+
+    const backlinks: DocumentLinkItem[] = [];
+    if (nodeId) {
+      for (const edge of this.linkEdges) {
+        if (edge.targetNodeId !== nodeId || edge.sourceDocId === docId) continue;
+        const sDoc = this.docs.get(edge.sourceDocId);
+        const sSpace = sDoc ? this.spaces.get(sDoc.spaceId) : undefined;
+        const sNid = idx.docIdToNodeId.get(edge.sourceDocId);
+        const sNode = sNid ? this.nodes.get(sNid) : undefined;
+        const sPath = sNid ? idx.nodeIdToPath.get(sNid) : undefined;
+        if (!sDoc || !sSpace || !sNode || !sPath || !canReadSpace(sSpace, viewer)) continue;
+        backlinks.push({
+          nodeId: sNode.id,
+          docId: sDoc.id,
+          title: sDoc.title,
+          path: sPath,
+          spaceSlug: sSpace.slug,
+          spaceName: sSpace.name,
+          spaceVisibility: sSpace.visibility,
+          kind: sNode.kind
+        });
+      }
+    }
+
+    return { outbound, backlinks };
+  }
+
+  async findBrokenLinksInSpace(spaceId: string, prefix?: string): Promise<FsBrokenLinkEntry[]> {
+    const idx = this.buildAllPathIndex();
+    const out: FsBrokenLinkEntry[] = [];
+    for (const edge of this.linkEdges) {
+      if (edge.targetNodeId !== null) continue;
+      const doc = this.docs.get(edge.sourceDocId);
+      if (!doc || doc.spaceId !== spaceId) continue;
+      const nid = idx.docIdToNodeId.get(doc.id);
+      const srcPath = nid ? idx.nodeIdToPath.get(nid) : undefined;
+      if (!srcPath) continue;
+      if (prefix && srcPath !== prefix && !srcPath.startsWith(`${prefix}/`)) continue;
+      out.push({ sourcePath: srcPath, sourceTitle: doc.title, targetPath: edge.targetPath });
+    }
+    return out;
+  }
+
+  async findPrivateOutboundWarnings(docIds: string[]): Promise<string[]> {
+    const warnings: string[] = [];
+    for (const edge of this.linkEdges) {
+      if (!docIds.includes(edge.sourceDocId) || !edge.targetNodeId) continue;
+      const tNode = this.nodes.get(edge.targetNodeId);
+      const tSpace = tNode ? this.spaces.get(tNode.spaceId) : undefined;
+      const sDoc = this.docs.get(edge.sourceDocId);
+      if (tSpace?.visibility === "private" && sDoc) {
+        warnings.push(`文档「${sDoc.title}」包含指向私有空间的链接：${edge.targetPath}`);
+      }
+    }
+    return warnings;
   }
 }
 
@@ -484,7 +745,7 @@ async function createTestApp(store: InMemorySpaceStore) {
     }
   });
 
-  const repos = { spaces: store, nodes: store, documents: store, assets: store };
+  const repos = { spaces: store, nodes: store, documents: store, assets: store, links: store };
   await app.register(createSpaceRoutes(() => repos), { prefix: "/api/spaces" });
   await app.register(createNodeRoutes(() => repos), { prefix: "/api/nodes" });
   await app.register(createDocumentRoutes(() => repos), { prefix: "/api/documents" });
@@ -867,6 +1128,185 @@ test("PATCH /api/nodes/:id migrates a subtree across spaces and updates visibili
   const docs = afterPub.json().documents as PublicDocumentSummary[];
   assert.equal(docs.length, 1);
   assert.equal(docs[0].path, "/blog/notes/hello");
+
+  await app.close();
+});
+
+test("internal links survive subtree move/cross-space migration, auto-bind dangling targets, and respect space visibility", async () => {
+  const store = new InMemorySpaceStore();
+  const app = await createTestApp(store);
+
+  await app.inject({
+    method: "POST",
+    url: "/api/spaces",
+    headers: { authorization: "Bearer owner" },
+    payload: { slug: "topics", name: "话题库", visibility: "private" }
+  });
+  await app.inject({
+    method: "POST",
+    url: "/api/spaces",
+    headers: { authorization: "Bearer owner" },
+    payload: { slug: "blog", name: "公开博客", visibility: "public" }
+  });
+
+  // 1. 先创建索引，包含一条已存在目标（待创建悬空）链接
+  await app.inject({
+    method: "PUT",
+    url: "/api/fs/write",
+    headers: { authorization: "Bearer owner" },
+    payload: {
+      path: "/topics/index",
+      title: "总索引",
+      content: "- [降本与增效](/topics/w49/cost-cut/拆解)\n- [未创建词条](/topics/inbox/todo)"
+    }
+  });
+
+  // 此时两条均为 broken
+  const brokenBefore = await app.inject({
+    method: "GET",
+    url: "/api/fs/links?path=/topics&check=true",
+    headers: { authorization: "Bearer owner" }
+  });
+  assert.equal(brokenBefore.statusCode, 200);
+  assert.equal(brokenBefore.json().broken.length, 2);
+
+  // 2. 创建话题目录与兄弟文档（原文 使用相对路径 `./拆解` 引用同目录文档，并引用另一私有笔记）
+  await app.inject({
+    method: "PUT",
+    url: "/api/fs/write",
+    headers: { authorization: "Bearer owner" },
+    payload: {
+      path: "/topics/secret-ref",
+      title: "内部参考",
+      content: "私有背景材料",
+      parents: true
+    }
+  });
+  const writeBreakdown = await app.inject({
+    method: "PUT",
+    url: "/api/fs/write",
+    headers: { authorization: "Bearer owner" },
+    payload: {
+      path: "/topics/w49/cost-cut/拆解",
+      title: "拆解 · 降本与增效",
+      content: "核心论点，参考 [内部参考](../../secret-ref)",
+      parents: true
+    }
+  });
+  const breakdownNode = writeBreakdown.json().node as SpaceNode;
+
+  await app.inject({
+    method: "PUT",
+    url: "/api/fs/write",
+    headers: { authorization: "Bearer owner" },
+    payload: {
+      path: "/topics/w49/cost-cut/原文",
+      title: "原文 · 降本与增效",
+      content: "正文，见 [拆解](./拆解)",
+      parents: true
+    }
+  });
+
+  // 悬空链接 `/topics/w49/cost-cut/拆解` 已自动吸附，仅剩 `/topics/inbox/todo` 1 条断链
+  const brokenMid = await app.inject({
+    method: "GET",
+    url: "/api/fs/links?path=/topics&check=true",
+    headers: { authorization: "Bearer owner" }
+  });
+  assert.equal(brokenMid.json().broken.length, 1);
+  assert.equal(brokenMid.json().broken[0].targetPath, "/topics/inbox/todo");
+
+  // 3. 将整个话题目录 `/topics/w49/cost-cut` 先在空间内移到分类 `/topics/职场/cost-cut`，再跨空间迁入公开 `/blog/cost-cut`
+  await app.inject({
+    method: "POST",
+    url: "/api/fs/mkdir",
+    headers: { authorization: "Bearer owner" },
+    payload: { path: "/topics/职场", title: "职场" }
+  });
+
+  const indexBeforeMove = await app.inject({
+    method: "GET",
+    url: "/api/fs/read?path=/topics/index",
+    headers: { authorization: "Bearer owner" }
+  });
+  const indexOriginalUpdatedAt = indexBeforeMove.json().document.updatedAt as string;
+
+  const moveInSpace = await app.inject({
+    method: "POST",
+    url: "/api/fs/move",
+    headers: { authorization: "Bearer owner" },
+    payload: { src: "/topics/w49/cost-cut", dst: "/topics/职场" }
+  });
+  assert.equal(moveInSpace.statusCode, 200);
+
+  // 验证 `/topics/index` 内的链接已自动重写为 `/topics/职场/cost-cut/拆解`，且未篡改 updatedAt
+  const indexAfterFirstMove = await app.inject({
+    method: "GET",
+    url: "/api/fs/read?path=/topics/index",
+    headers: { authorization: "Bearer owner" }
+  });
+  assert.match(indexAfterFirstMove.json().document.content, /\/topics\/职场\/cost-cut\/拆解/);
+  assert.equal(indexAfterFirstMove.json().document.updatedAt, indexOriginalUpdatedAt);
+
+  // 跨空间发布到公开 `/blog`：应自动重写链接并返回私有外链提醒 warnings
+  const moveToPublic = await app.inject({
+    method: "POST",
+    url: "/api/fs/move",
+    headers: { authorization: "Bearer owner" },
+    payload: { src: "/topics/职场/cost-cut", dst: "/blog" }
+  });
+  assert.equal(moveToPublic.statusCode, 200);
+  assert.ok(Array.isArray(moveToPublic.json().warnings));
+  assert.equal(moveToPublic.json().warnings.length, 1);
+
+  // 验证：1) 私有 `/topics/index` 自动指向 `/blog/cost-cut/拆解`；2) 兄弟相对路径 `./拆解` 保持原样；3) 跨空间相对出链 `../../secret-ref` 自动升级为 `/topics/secret-ref`
+  const indexAfterPubMove = await app.inject({
+    method: "GET",
+    url: "/api/fs/read?path=/topics/index",
+    headers: { authorization: "Bearer owner" }
+  });
+  assert.match(indexAfterPubMove.json().document.content, /\/blog\/cost-cut\/拆解/);
+
+  const rawAfterPubMove = await app.inject({
+    method: "GET",
+    url: "/api/fs/read?path=/blog/cost-cut/原文",
+    headers: { authorization: "Bearer owner" }
+  });
+  assert.equal(rawAfterPubMove.json().document.content, "正文，见 [拆解](./拆解)");
+
+  const breakdownAfterPubMove = await app.inject({
+    method: "GET",
+    url: "/api/fs/read?path=/blog/cost-cut/拆解",
+    headers: { authorization: "Bearer owner" }
+  });
+  assert.equal(breakdownAfterPubMove.json().document.content, "核心论点，参考 [内部参考](/topics/secret-ref)");
+
+  // 4. 权限边界校验：管理员查看公开文档可见来自 `/topics/index` 的反链及指向 `/topics/secret-ref` 的出链；匿名访客查看时只见公开反链 `/blog/cost-cut/原文`，绝不泄露私有空间标题与路径
+  const ownerResolve = await app.inject({
+    method: "GET",
+    url: "/api/spaces/blog/resolve?path=cost-cut/拆解",
+    headers: { authorization: "Bearer owner" }
+  });
+  const ownerLinks = ownerResolve.json().document.links as DocumentLinksSummary;
+  assert.equal(ownerLinks.backlinks.length, 2); // /topics/index + /blog/cost-cut/原文
+  assert.equal(ownerLinks.outbound.length, 1); // /topics/secret-ref
+
+  const anonResolve = await app.inject({
+    method: "GET",
+    url: "/api/spaces/blog/resolve?path=cost-cut/拆解"
+  });
+  const anonLinks = anonResolve.json().document.links as DocumentLinksSummary;
+  assert.equal(anonLinks.backlinks.length, 1);
+  assert.equal(anonLinks.backlinks[0].path, "/blog/cost-cut/原文");
+  assert.equal(anonLinks.outbound.length, 0);
+
+  // 5. 永久节点 ID 定位接口在多次迁移后仍准确返回最新路径 `/blog/cost-cut/拆解`
+  const locateRes = await app.inject({
+    method: "GET",
+    url: `/api/nodes/${breakdownNode.id}/locate`
+  });
+  assert.equal(locateRes.statusCode, 200);
+  assert.equal(locateRes.json().path, "/blog/cost-cut/拆解");
 
   await app.close();
 });

@@ -1,4 +1,5 @@
 import type {
+  CurrentUser,
   DocumentCalendarMonthIndex,
   DocumentCalendarSummary,
   DocumentContentFormat,
@@ -12,6 +13,7 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import * as schema from "../db/schema.js";
 import { assets, documentAssets, documentDateEvents, documents, spaceNodes, spaces } from "../db/schema.js";
 import { toSpaceAsset } from "./assets.js";
+import { getDocumentLinksSummary, syncDocumentNodeLinks } from "./node-links.js";
 import { buildNodePathMap, DrizzleSpaceNodeRepository } from "./space-nodes.js";
 
 export type DocumentsDatabase = PostgresJsDatabase<typeof schema>;
@@ -26,8 +28,8 @@ export interface ListPublicDocumentsOptions {
 }
 
 export interface DocumentRepository {
-  getDocumentById(id: string): Promise<SpaceDocument | null>;
-  updateDocument(id: string, input: UpdateDocumentInput): Promise<SpaceDocument | null>;
+  getDocumentById(id: string, viewer?: CurrentUser): Promise<SpaceDocument | null>;
+  updateDocument(id: string, input: UpdateDocumentInput, viewer?: CurrentUser): Promise<SpaceDocument | null>;
   listPublicDocuments(options?: ListPublicDocumentsOptions): Promise<PublicDocumentSummary[]>;
   listPublicCalendarByMonth(year: number, month: number): Promise<DocumentCalendarMonthIndex>;
 }
@@ -46,7 +48,7 @@ export class DrizzleDocumentRepository implements DocumentRepository {
     this.nodeRepo = new DrizzleSpaceNodeRepository(db);
   }
 
-  async getDocumentById(id: string): Promise<SpaceDocument | null> {
+  async getDocumentById(id: string, viewer?: CurrentUser): Promise<SpaceDocument | null> {
     const [row] = await this.db
       .select({
         doc: documents,
@@ -79,6 +81,13 @@ export class DrizzleDocumentRepository implements DocumentRepository {
       .where(eq(documentAssets.documentId, id))
       .orderBy(desc(assets.createdAt));
 
+    const links = await getDocumentLinksSummary(
+      this.db,
+      id,
+      row.nodeId ?? undefined,
+      viewer
+    );
+
     return {
       id: row.doc.id,
       spaceId: row.doc.spaceId,
@@ -101,12 +110,17 @@ export class DrizzleDocumentRepository implements DocumentRepository {
       publishedAt: row.doc.publishedAt?.toISOString(),
       createdAt: row.doc.createdAt.toISOString(),
       updatedAt: row.doc.updatedAt.toISOString(),
-      assets: assetRows.map((a) => toSpaceAsset(a.asset))
+      assets: assetRows.map((a) => toSpaceAsset(a.asset)),
+      links
     };
   }
 
-  async updateDocument(id: string, input: UpdateDocumentInput): Promise<SpaceDocument | null> {
-    const existing = await this.getDocumentById(id);
+  async updateDocument(
+    id: string,
+    input: UpdateDocumentInput,
+    viewer?: CurrentUser
+  ): Promise<SpaceDocument | null> {
+    const existing = await this.getDocumentById(id, viewer);
     if (!existing) {
       return null;
     }
@@ -200,9 +214,21 @@ export class DrizzleDocumentRepository implements DocumentRepository {
           publishedAt: nextPublishedAt
         });
       }
+
+      // 同步站内链接关系表
+      if (input.content !== undefined || input.richContent !== undefined || input.contentFormat !== undefined) {
+        const nextContent = input.content !== undefined ? input.content : existing.content;
+        await syncDocumentNodeLinks(
+          tx,
+          id,
+          existing.path,
+          nextContent,
+          nextFormat === "lexical" ? nextRichContent : undefined
+        );
+      }
     });
 
-    return this.getDocumentById(id);
+    return this.getDocumentById(id, viewer);
   }
 
   async listPublicDocuments(options: ListPublicDocumentsOptions = {}): Promise<PublicDocumentSummary[]> {

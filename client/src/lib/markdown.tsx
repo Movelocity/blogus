@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import { CopyIcon, ListDashesIcon } from "@phosphor-icons/react";
 import hljs from "highlight.js/lib/common";
 import { copyText } from "./clipboard";
+import { resolveClientHref } from "./space-links";
 
 // Lazy KaTeX loader - caches the import promise
 let katexPromise: Promise<typeof import("katex").default> | null = null;
@@ -122,17 +124,6 @@ export function toggleChecklistItem(source: string, index: number): string {
     return lines.join("\n");
   }
   return source;
-}
-
-function isSafeUrl(url: string) {
-  const trimmed = url.trim();
-  return (
-    trimmed.startsWith("/") ||
-    trimmed.startsWith("#") ||
-    trimmed.startsWith("http://") ||
-    trimmed.startsWith("https://") ||
-    trimmed.startsWith("mailto:")
-  );
 }
 
 function parseTableRow(line: string): string[] {
@@ -365,7 +356,7 @@ function highlightCode(code: string, lang: string): string {
 }
 
 const INLINE_RE =
-  /(!?\[([^\]]*)\]\(([^)]+)\)|`([^`]+)`|\$([^$\n]+?)\$|\*\*([^*]+)\*\*|\*([^*]+)\*|~~([^~]+)~~)/g;
+  /(!?\[([^\]]*)\]\(\s*(?:<([^>\n]+)>|((?:[^()\s]+|\([^()\s]*\))+))(?:\s+["'][^"']*["'])?\s*\)|`([^`]+)`|\$([^$\n]+?)\$|\*\*([^*]+)\*\*|\*([^*]+)\*|~~([^~]+)~~)/g;
 
 type GalleryInlineConfig = {
   nextIndex: { value: number };
@@ -377,6 +368,7 @@ function renderInline(
   katex: KaTeX | null,
   article = false,
   gallery?: GalleryInlineConfig,
+  currentPath?: string,
 ): ReactNode[] {
   const nodes: ReactNode[] = [];
   let cursor = 0;
@@ -388,11 +380,14 @@ function renderInline(
       nodes.push(text.slice(cursor, match.index));
     }
 
-    const [, full, label, url, code, inlineMath, bold, italic, strikethrough] = match;
+    const [, full, label, angleUrl, normalUrl, code, inlineMath, bold, italic, strikethrough] = match;
+    const url = angleUrl ?? normalUrl;
     const key = `${match.index}-${full}`;
 
     if (full!.startsWith("![")) {
-      if (isSafeUrl(url!)) {
+      const resolvedImg = url ? resolveClientHref(url, currentPath) : null;
+      if (resolvedImg) {
+        const imgSrc = resolvedImg.href;
         if (gallery) {
           const galleryIndex = gallery.nextIndex.value++;
           nodes.push(
@@ -402,7 +397,7 @@ function renderInline(
               className="v2-gallery-trigger"
               onClick={() => gallery.onOpen(galleryIndex)}
             >
-              <img alt={label} className="v2-gallery-img" src={url} />
+              <img alt={label} className="v2-gallery-img" src={imgSrc} />
             </button>,
           );
         } else {
@@ -411,7 +406,7 @@ function renderInline(
               alt={label}
               className={article ? undefined : "my-6 max-h-[560px] object-contain rounded-xl shadow-sm"}
               key={key}
-              src={url}
+              src={imgSrc}
             />,
           );
         }
@@ -419,21 +414,31 @@ function renderInline(
         nodes.push(label);
       }
     } else if (label !== undefined && url !== undefined) {
+      const resolved = resolveClientHref(url, currentPath);
+      const linkClassName = article
+        ? undefined
+        : "font-base hover:underline underline-offset-4 transition-colors hover:text-accent";
       nodes.push(
-        isSafeUrl(url) ? (
-          <a
-            className={
-              article
-                ? undefined
-                : "font-base hover:underline underline-offset-4 transition-colors hover:text-accent"
-            }
-            href={url}
-            key={key}
-            rel="noopener noreferrer"
-            target="_blank"
-          >
-            {label || url}
-          </a>
+        resolved ? (
+          resolved.isSpaRoute ? (
+            <Link className={linkClassName} key={key} to={resolved.href}>
+              {label || url}
+            </Link>
+          ) : resolved.isInternal ? (
+            <a className={linkClassName} href={resolved.href} key={key}>
+              {label || url}
+            </a>
+          ) : (
+            <a
+              className={linkClassName}
+              href={resolved.href}
+              key={key}
+              rel="noopener noreferrer"
+              target="_blank"
+            >
+              {label || url}
+            </a>
+          )
         ) : (
           label || url
         ),
@@ -544,6 +549,7 @@ export function MarkdownView({
   compact = false,
   article = false,
   underlineH1 = false,
+  currentPath,
   onChecklistToggle,
   onGalleryImageOpen,
   galleryImageStartIndex = 0,
@@ -558,6 +564,8 @@ export function MarkdownView({
   article?: boolean;
   /** 文章查看：一级标题全宽下划线（非 article 模式时生效） */
   underlineH1?: boolean;
+  /** 当前文档的虚拟路径（例如 `/topics/分类/话题/原文`），用于解析相对路径与站内无刷新跳转 */
+  currentPath?: string;
   /** 点击任务列表复选框时回调，参数为切换后的全文 */
   onChecklistToggle?: (nextContent: string) => void;
   /** 百科布局等：点击图片进入全屏画廊；索引与 collectGalleryImages 顺序一致 */
@@ -621,7 +629,7 @@ export function MarkdownView({
           const id = slugify(block.text);
           return (
             <Heading className={className} id={id} key={key}>
-              {renderInline(block.text, katex, article, gallery)}
+              {renderInline(block.text, katex, article, gallery, currentPath)}
             </Heading>
           );
         }
@@ -669,7 +677,7 @@ export function MarkdownView({
                         key={hi}
                         style={{ textAlign: block.alignments[hi] ?? "left" }}
                       >
-                        {renderInline(header, katex, article, gallery)}
+                        {renderInline(header, katex, article, gallery, currentPath)}
                       </th>
                     ))}
                   </tr>
@@ -683,7 +691,7 @@ export function MarkdownView({
                           key={ci}
                           style={{ textAlign: block.alignments[ci] ?? "left" }}
                         >
-                          {renderInline(cell, katex, article, gallery)}
+                          {renderInline(cell, katex, article, gallery, currentPath)}
                         </td>
                       ))}
                     </tr>
@@ -725,7 +733,7 @@ export function MarkdownView({
                             : undefined
                       }
                     >
-                      {renderInline(item.text, katex, article, gallery)}
+                      {renderInline(item.text, katex, article, gallery, currentPath)}
                     </li>
                   );
                 }
@@ -745,7 +753,7 @@ export function MarkdownView({
                       className="mt-[0.35em] size-4 shrink-0 cursor-pointer accent-foreground disabled:cursor-default"
                     />
                     <span className={item.checked ? "text-muted-foreground line-through decoration-foreground/30" : ""}>
-                      {renderInline(item.text, katex, article, gallery)}
+                      {renderInline(item.text, katex, article, gallery, currentPath)}
                     </span>
                   </li>
                 );
@@ -767,7 +775,7 @@ export function MarkdownView({
               }
               key={key}
             >
-              {renderInline(block.text, katex, article, gallery)}
+              {renderInline(block.text, katex, article, gallery, currentPath)}
             </blockquote>
           );
         }
@@ -783,7 +791,7 @@ export function MarkdownView({
             }
             key={key}
           >
-            {renderInline(block.text, katex, article, gallery)}
+            {renderInline(block.text, katex, article, gallery, currentPath)}
           </p>
         );
       })}

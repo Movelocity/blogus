@@ -14,6 +14,9 @@ const LandingPage = lazy(() =>
 const SpaceWorkspacePage = lazy(() =>
   import("./pages/SpaceWorkspacePage").then((m) => ({ default: m.SpaceWorkspacePage })),
 );
+const NodeLocatePage = lazy(() =>
+  import("./pages/NodeLocatePage").then((m) => ({ default: m.NodeLocatePage })),
+);
 const ArchivePage = lazy(() =>
   import("./pages/ArchivePage").then((m) => ({ default: m.ArchivePage })),
 );
@@ -87,6 +90,7 @@ function App() {
           <Route element={<Navigate replace to="/admin" />} path="/spaces" />
           <Route element={<SpaceWorkspacePage />} path="/spaces/:spaceSlug" />
           <Route element={<SpaceWorkspacePage />} path="/spaces/:spaceSlug/*" />
+          <Route element={<NodeLocatePage />} path="/n/:nodeId" />
           <Route element={<AdminPage />} path="/admin" />
           <Route element={<ImageEditorPage />} path="/tools/image-editor" />
           <Route element={<TextCardsPage />} path="/tools/text-cards" />

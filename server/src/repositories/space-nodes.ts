@@ -9,7 +9,12 @@ import type {
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import * as schema from "../db/schema.js";
-import { assets, documentAssets, documentDateEvents, documents, spaceNodes } from "../db/schema.js";
+import { assets, documentAssets, documentDateEvents, documents, spaceNodes, spaces } from "../db/schema.js";
+import {
+  rebindDanglingLinksForPath,
+  syncDocumentNodeLinks,
+  syncLinksAfterSubtreeMove
+} from "./node-links.js";
 
 export type SpaceNodesDatabase = PostgresJsDatabase<typeof schema>;
 
@@ -419,6 +424,31 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
     if (!created) {
       throw new Error("Failed to reload created node");
     }
+
+    // 同步站内链接关系：1) 吸附此前指向该路径的悬空链；2) 若新建的是文档则解析其出链
+    const [sp] = await this.db
+      .select({ slug: spaces.slug })
+      .from(spaces)
+      .where(eq(spaces.id, input.spaceId))
+      .limit(1);
+    if (sp) {
+      const allNodes = await this.listNodesBySpace(input.spaceId);
+      const pathMap = buildNodePathMap(sp.slug, allNodes);
+      const createdPath = pathMap.get(created.id);
+      if (createdPath) {
+        await rebindDanglingLinksForPath(this.db, created.id, createdPath);
+        if (created.kind === "doc" && created.docId) {
+          await syncDocumentNodeLinks(
+            this.db,
+            created.docId,
+            createdPath,
+            input.content ?? "",
+            input.contentFormat === "lexical" ? input.richContent : undefined
+          );
+        }
+      }
+    }
+
     return created;
   }
 
@@ -548,9 +578,36 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
           ? await this.getNextPosition(targetSpaceId, targetParentId)
           : existing.position;
 
+    const pathChanging = movingSpace || movingParent || nextName !== existing.name;
+    let movedSubtree: { nodeIds: string[]; docIds: string[]; assetIds: string[] } | null = null;
+    const oldNodePathMap = new Map<string, string>();
+    const oldDocPathMap = new Map<string, string>();
+
+    if (pathChanging) {
+      movedSubtree = await this.collectSubtreeIds(existing.spaceId, id);
+      const [srcSpace] = await this.db
+        .select({ slug: spaces.slug })
+        .from(spaces)
+        .where(eq(spaces.id, existing.spaceId))
+        .limit(1);
+      if (srcSpace) {
+        const oldSpaceNodes = await this.listNodesBySpace(existing.spaceId);
+        const pMap = buildNodePathMap(srcSpace.slug, oldSpaceNodes);
+        for (const [nid, vpath] of pMap.entries()) {
+          oldNodePathMap.set(nid, vpath);
+        }
+        for (const n of oldSpaceNodes) {
+          if (n.docId) {
+            const vp = pMap.get(n.id);
+            if (vp) oldDocPathMap.set(n.docId, vp);
+          }
+        }
+      }
+    }
+
     await this.db.transaction(async (tx) => {
       if (movingSpace) {
-        const subtree = await this.collectSubtreeIds(existing.spaceId, id);
+        const subtree = movedSubtree ?? (await this.collectSubtreeIds(existing.spaceId, id));
         if (subtree.nodeIds.length > 0) {
           await tx
             .update(spaceNodes)
@@ -609,6 +666,16 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
           .update(documentDateEvents)
           .set({ title: nextTitle })
           .where(eq(documentDateEvents.documentId, existing.docId));
+      }
+
+      if (pathChanging && movedSubtree) {
+        await syncLinksAfterSubtreeMove(
+          tx,
+          movedSubtree.nodeIds,
+          movedSubtree.docIds,
+          oldNodePathMap,
+          oldDocPathMap
+        );
       }
     });
 

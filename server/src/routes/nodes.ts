@@ -1,24 +1,72 @@
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import { sendApiError } from "../http/errors.js";
-import { DrizzleSpaceNodeRepository, type SpaceNodeRepository } from "../repositories/space-nodes.js";
-import { canWriteSpace, DrizzleSpaceRepository, type SpaceRepository } from "../repositories/spaces.js";
+import { DrizzleNodeLinkRepository, type NodeLinkRepository } from "../repositories/node-links.js";
+import { buildNodePathMap, DrizzleSpaceNodeRepository, type SpaceNodeRepository } from "../repositories/space-nodes.js";
+import { canReadSpace, canWriteSpace, DrizzleSpaceRepository, type SpaceRepository } from "../repositories/spaces.js";
 import { createNodeSchema, updateNodeSchema } from "../schema/spaces.js";
 
 export interface NodeRouteRepositories {
   spaces: SpaceRepository;
   nodes: SpaceNodeRepository;
+  links?: NodeLinkRepository;
 }
 
 type NodeRepoFactory = (app: FastifyInstance) => NodeRouteRepositories;
 
+function collectMovedDocIds(allNodes: Array<{ id: string; parentId: string | null; docId?: string }>, rootId: string): string[] {
+  const childrenMap = new Map<string | null, Array<{ id: string; docId?: string }>>();
+  for (const n of allNodes) {
+    const arr = childrenMap.get(n.parentId) ?? [];
+    arr.push(n);
+    childrenMap.set(n.parentId, arr);
+  }
+  const byId = new Map(allNodes.map((n) => [n.id, n]));
+  const docIds: string[] = [];
+  const stack = [rootId];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    const item = byId.get(cur);
+    if (!item) continue;
+    if (item.docId) docIds.push(item.docId);
+    for (const ch of childrenMap.get(cur) ?? []) {
+      stack.push(ch.id);
+    }
+  }
+  return docIds;
+}
+
 export function createNodeRoutes(
   createRepos: NodeRepoFactory = (app) => ({
     spaces: new DrizzleSpaceRepository(app.db),
-    nodes: new DrizzleSpaceNodeRepository(app.db)
+    nodes: new DrizzleSpaceNodeRepository(app.db),
+    links: new DrizzleNodeLinkRepository(app.db)
   })
 ): FastifyPluginAsync {
   return async (app) => {
     const repos = createRepos(app);
+
+    app.get<{ Params: { id: string } }>(
+      "/:id/locate",
+      { preHandler: app.optionalAuthenticate },
+      async (request, reply) => {
+        const node = await repos.nodes.getNodeById(request.params.id);
+        if (!node) {
+          return sendApiError(reply, 404, "node_not_found", "Node not found");
+        }
+        const space = await repos.spaces.getSpaceById(node.spaceId);
+        if (!space || !canReadSpace(space, request.currentUser)) {
+          return sendApiError(reply, 404, "node_not_found", "Node not found");
+        }
+        const allNodes = await repos.nodes.listNodesBySpace(space.id);
+        const pathMap = buildNodePathMap(space.slug, allNodes);
+        const path = pathMap.get(node.id) ?? `/${space.slug}/${node.name}`;
+        return {
+          node,
+          spaceSlug: space.slug,
+          path
+        };
+      }
+    );
 
     app.post<{ Body: unknown }>("/", { preHandler: app.authenticate }, async (request, reply) => {
       const input = createNodeSchema.parse(request.body);
@@ -50,6 +98,7 @@ export function createNodeRoutes(
         }
 
         const input = updateNodeSchema.parse(request.body);
+        let movingPrivateToPublic = false;
         if (input.spaceId && input.spaceId !== existing.spaceId) {
           const targetSpace = await repos.spaces.getSpaceById(input.spaceId);
           if (!targetSpace) {
@@ -58,10 +107,21 @@ export function createNodeRoutes(
           if (!canWriteSpace(targetSpace, request.currentUser)) {
             return sendApiError(reply, 403, "forbidden", "You do not have permission to write to target space");
           }
+          movingPrivateToPublic =
+            sourceSpace.visibility === "private" && targetSpace.visibility === "public";
         }
 
         const node = await repos.nodes.updateNode(request.params.id, input);
-        return { node };
+        let warnings: string[] | undefined;
+        if (movingPrivateToPublic && node && repos.links) {
+          const dstNodes = await repos.nodes.listNodesBySpace(node.spaceId);
+          const docIds = collectMovedDocIds(dstNodes, node.id);
+          const foundWarnings = await repos.links.findPrivateOutboundWarnings(docIds);
+          if (foundWarnings.length > 0) {
+            warnings = foundWarnings;
+          }
+        }
+        return { node, ...(warnings ? { warnings } : {}) };
       }
     );
 

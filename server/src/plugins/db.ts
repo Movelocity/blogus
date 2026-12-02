@@ -1,8 +1,10 @@
 import fp from "fastify-plugin";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { config } from "../config.js";
 import * as schema from "../db/schema.js";
+import { rebuildAllNodeLinks } from "../repositories/node-links.js";
 
 export async function ensureDatabaseSchema(client: postgres.Sql) {
   await client`CREATE EXTENSION IF NOT EXISTS pgcrypto`;
@@ -242,6 +244,22 @@ export async function ensureDatabaseSchema(client: postgres.Sql) {
     CREATE INDEX IF NOT EXISTS document_date_events_space_id_idx ON document_date_events(space_id)
   `;
 
+  await client`
+    CREATE TABLE IF NOT EXISTS node_links (
+      source_doc_id uuid NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      target_node_id uuid REFERENCES space_nodes(id) ON DELETE SET NULL,
+      target_path text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (source_doc_id, target_path)
+    )
+  `;
+  await client`
+    CREATE INDEX IF NOT EXISTS node_links_target_node_id_idx ON node_links(target_node_id)
+  `;
+  await client`
+    CREATE INDEX IF NOT EXISTS node_links_target_path_idx ON node_links(target_path)
+  `;
+
   // 文档不再区分草稿/发布状态，由所属空间可见性统一控制；幂等回填历史缺失发布时间与日历事件
   await client`
     UPDATE documents
@@ -285,7 +303,21 @@ export const dbPlugin = fp(async (app) => {
   await ensureDatabaseSchema(client);
   await seedDefaultInviteCode(client);
 
-  app.decorate("db", drizzle(client, { schema }));
+  const db = drizzle(client, { schema });
+  app.decorate("db", db);
+
+  // 首次升级后若存在存量文档且 node_links 尚未回填，自动构建初始站内链接关系索引
+  const [{ linkCount }] = await client<Array<{ linkCount: number }>>`
+    SELECT count(*)::int AS "linkCount" FROM node_links
+  `;
+  if (linkCount === 0) {
+    const [{ docCount }] = await client<Array<{ docCount: number }>>`
+      SELECT count(*)::int AS "docCount" FROM documents
+    `;
+    if (docCount > 0) {
+      await rebuildAllNodeLinks(db);
+    }
+  }
   app.addHook("onClose", async () => {
     await client.end();
   });

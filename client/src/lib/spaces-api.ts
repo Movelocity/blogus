@@ -90,10 +90,16 @@ export function createSpaceNode(input: CreateNodeInput) {
 }
 
 export function updateSpaceNode(id: string, input: UpdateNodeInput) {
-  return request<{ node: SpaceNode }>(`/nodes/${id}`, {
+  return request<{ node: SpaceNode; warnings?: string[] }>(`/nodes/${id}`, {
     method: "PATCH",
     body: JSON.stringify(input)
   });
+}
+
+export function locateSpaceNode(id: string) {
+  return request<{ node: SpaceNode; spaceSlug: string; path: string }>(
+    `/nodes/${encodeURIComponent(id)}/locate`
+  );
 }
 
 export function deleteSpaceNode(id: string, recursive = false) {
@@ -161,10 +167,15 @@ export function getPublicCalendar(year: number, month: number) {
 /** 根据文档的虚拟路径 /<spaceSlug>/<rest...> 构造前端路由 /spaces/<spaceSlug>/<rest...> */
 export function buildSpaceDocHref(path?: string, spaceSlug?: string): string {
   if (path && path.startsWith("/")) {
-    return `/spaces${path}`;
+    const encoded = path
+      .split("/")
+      .filter(Boolean)
+      .map((s) => encodeURIComponent(s))
+      .join("/");
+    return `/spaces/${encoded}`;
   }
   if (spaceSlug) {
-    return `/spaces/${spaceSlug}`;
+    return `/spaces/${encodeURIComponent(spaceSlug)}`;
   }
   return "/spaces";
 }

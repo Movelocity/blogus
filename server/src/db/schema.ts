@@ -263,3 +263,20 @@ export const documentDateEvents = pgTable(
     index("document_date_events_space_id_idx").on(table.spaceId)
   ]
 );
+
+export const nodeLinks = pgTable(
+  "node_links",
+  {
+    sourceDocId: uuid("source_doc_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    targetNodeId: uuid("target_node_id").references(() => spaceNodes.id, { onDelete: "set null" }),
+    targetPath: text("target_path").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => [
+    primaryKey({ columns: [table.sourceDocId, table.targetPath] }),
+    index("node_links_target_node_id_idx").on(table.targetNodeId),
+    index("node_links_target_path_idx").on(table.targetPath)
+  ]
+);

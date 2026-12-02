@@ -258,9 +258,33 @@ export interface SpaceDocument {
   createdAt: string;
   updatedAt: string;
   assets?: SpaceAsset[];
+  links?: DocumentLinksSummary;
 }
 
-export type PublicDocumentSummary = Omit<SpaceDocument, "content" | "richContent" | "assets">;
+export type PublicDocumentSummary = Omit<SpaceDocument, "content" | "richContent" | "assets" | "links">;
+
+export interface DocumentLinkItem {
+  nodeId?: string;
+  docId?: string;
+  title: string;
+  path: string;
+  spaceSlug: string;
+  spaceName: string;
+  spaceVisibility: SpaceVisibility;
+  kind: SpaceNodeKind;
+  broken?: boolean;
+}
+
+export interface DocumentLinksSummary {
+  outbound: DocumentLinkItem[];
+  backlinks: DocumentLinkItem[];
+}
+
+export interface FsBrokenLinkEntry {
+  sourcePath: string;
+  sourceTitle: string;
+  targetPath: string;
+}
 
 export interface UpdateDocumentInput {
   title?: string;

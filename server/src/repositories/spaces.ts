@@ -3,6 +3,8 @@ import { asc, eq, or } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import * as schema from "../db/schema.js";
 import { spaces } from "../db/schema.js";
+import { syncLinksAfterSubtreeMove } from "./node-links.js";
+import { buildNodePathMap, DrizzleSpaceNodeRepository } from "./space-nodes.js";
 
 export type SpacesDatabase = PostgresJsDatabase<typeof schema>;
 type SpaceRow = typeof spaces.$inferSelect;
@@ -138,20 +140,50 @@ export class DrizzleSpaceRepository implements SpaceRepository {
       }
     }
 
-    const [updated] = await this.db
-      .update(spaces)
-      .set({
-        slug: nextSlug,
-        name: input.name !== undefined ? input.name.trim() : existing.name,
-        description: input.description !== undefined ? input.description.trim() : existing.description,
-        icon: input.icon === undefined ? existing.icon ?? null : input.icon,
-        coverImageUrl: input.coverImageUrl === undefined ? existing.coverImageUrl ?? null : input.coverImageUrl,
-        visibility: input.visibility ?? existing.visibility,
-        sortOrder: input.sortOrder ?? existing.sortOrder,
-        updatedAt: new Date()
-      })
-      .where(eq(spaces.id, id))
-      .returning();
+    const slugChanging = nextSlug !== existing.slug;
+    const oldNodePathMap = new Map<string, string>();
+    const oldDocPathMap = new Map<string, string>();
+    let spaceNodeIds: string[] = [];
+    let spaceDocIds: string[] = [];
+
+    if (slugChanging) {
+      const nodeRepo = new DrizzleSpaceNodeRepository(this.db);
+      const oldNodes = await nodeRepo.listNodesBySpace(id);
+      const pMap = buildNodePathMap(existing.slug, oldNodes);
+      spaceNodeIds = oldNodes.map((n) => n.id);
+      for (const n of oldNodes) {
+        const vp = pMap.get(n.id);
+        if (vp) {
+          oldNodePathMap.set(n.id, vp);
+          if (n.docId) {
+            spaceDocIds.push(n.docId);
+            oldDocPathMap.set(n.docId, vp);
+          }
+        }
+      }
+    }
+
+    const updated = await this.db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(spaces)
+        .set({
+          slug: nextSlug,
+          name: input.name !== undefined ? input.name.trim() : existing.name,
+          description: input.description !== undefined ? input.description.trim() : existing.description,
+          icon: input.icon === undefined ? existing.icon ?? null : input.icon,
+          coverImageUrl: input.coverImageUrl === undefined ? existing.coverImageUrl ?? null : input.coverImageUrl,
+          visibility: input.visibility ?? existing.visibility,
+          sortOrder: input.sortOrder ?? existing.sortOrder,
+          updatedAt: new Date()
+        })
+        .where(eq(spaces.id, id))
+        .returning();
+
+      if (row && slugChanging && spaceNodeIds.length > 0) {
+        await syncLinksAfterSubtreeMove(tx, spaceNodeIds, spaceDocIds, oldNodePathMap, oldDocPathMap);
+      }
+      return row;
+    });
 
     return updated ? toSpace(updated) : null;
   }

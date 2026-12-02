@@ -24,7 +24,7 @@ export function createDocumentRoutes(
       "/:id",
       { preHandler: app.optionalAuthenticate },
       async (request, reply) => {
-        const doc = await repos.documents.getDocumentById(request.params.id);
+        const doc = await repos.documents.getDocumentById(request.params.id, request.currentUser);
         if (!doc) {
           return sendApiError(reply, 404, "document_not_found", "Document not found");
         }
@@ -42,7 +42,7 @@ export function createDocumentRoutes(
       "/:id",
       { preHandler: app.authenticate },
       async (request, reply) => {
-        const existing = await repos.documents.getDocumentById(request.params.id);
+        const existing = await repos.documents.getDocumentById(request.params.id, request.currentUser);
         if (!existing) {
           return sendApiError(reply, 404, "document_not_found", "Document not found");
         }
@@ -53,7 +53,7 @@ export function createDocumentRoutes(
         }
 
         const input = updateDocumentSchema.parse(request.body);
-        const document = await repos.documents.updateDocument(request.params.id, input);
+        const document = await repos.documents.updateDocument(request.params.id, input, request.currentUser);
         return { document };
       }
     );

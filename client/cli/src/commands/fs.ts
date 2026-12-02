@@ -1,6 +1,14 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, extname } from "node:path";
-import type { FsEntry, FsTreeNode, SpaceAsset, SpaceDocument, SpaceNode } from "@blogus/shared";
+import type {
+  DocumentLinksSummary,
+  FsBrokenLinkEntry,
+  FsEntry,
+  FsTreeNode,
+  SpaceAsset,
+  SpaceDocument,
+  SpaceNode
+} from "@blogus/shared";
 import type { Command } from "commander";
 import { apiFetchRaw, apiRequest } from "../lib/http.js";
 
@@ -143,7 +151,11 @@ export function registerFsCommands(program: Command) {
     .option("--json", "Output raw JSON")
     .action(async (path: string, options: { json?: boolean }) => {
       const qs = new URLSearchParams({ path });
-      const result = await apiRequest<{ entry: FsEntry; asset?: SpaceAsset }>(`/api/fs/stat?${qs}`);
+      const result = await apiRequest<{
+        entry: FsEntry;
+        asset?: SpaceAsset;
+        links?: DocumentLinksSummary;
+      }>(`/api/fs/stat?${qs}`);
       if (options.json) {
         console.log(JSON.stringify(result, null, 2));
         return;
@@ -154,6 +166,11 @@ export function registerFsCommands(program: Command) {
       console.log(`Title:      ${e.title}`);
       console.log(`ID:         ${e.id}`);
       if (e.docId) console.log(`Doc ID:     ${e.docId}`);
+      if (result.links) {
+        console.log(
+          `Links:      ${result.links.outbound.length} outbound, ${result.links.backlinks.length} backlinks`
+        );
+      }
       if (e.assetId) console.log(`Asset ID:   ${e.assetId}`);
       if (result.asset) {
         console.log(`MIME:       ${result.asset.mimeType}`);
@@ -351,15 +368,85 @@ export function registerFsCommands(program: Command) {
     .argument("<dst>", "Destination virtual path")
     .option("--json", "Output raw JSON")
     .action(async (src: string, dst: string, options: { json?: boolean }) => {
-      const result = await apiRequest<{ node: SpaceNode; path: string }>("/api/fs/move", {
-        method: "POST",
-        body: JSON.stringify({ src, dst })
-      });
+      const result = await apiRequest<{ node: SpaceNode; path: string; warnings?: string[] }>(
+        "/api/fs/move",
+        {
+          method: "POST",
+          body: JSON.stringify({ src, dst })
+        }
+      );
       if (options.json) {
         console.log(JSON.stringify(result, null, 2));
         return;
       }
       console.log(`${src} -> ${result.path}`);
+      if (result.warnings) {
+        for (const w of result.warnings) {
+          console.error(`Warning: ${w}`);
+        }
+      }
+    });
+
+  program
+    .command("links")
+    .description("Inspect outbound/backlinks of a document, or scan broken internal links with --check")
+    .argument("<path>", "Virtual path (document path, or space/folder path when --check is set)")
+    .option("-c, --check", "Scan space or subtree for broken internal links")
+    .option("--json", "Output raw JSON")
+    .action(async (path: string, options: { check?: boolean; json?: boolean }) => {
+      const qs = new URLSearchParams({
+        path,
+        check: options.check ? "true" : "false"
+      });
+
+      if (options.check) {
+        const result = await apiRequest<{ path: string; broken: FsBrokenLinkEntry[] }>(
+          `/api/fs/links?${qs}`
+        );
+        if (options.json) {
+          console.log(JSON.stringify(result, null, 2));
+        } else if (result.broken.length === 0) {
+          console.log(`OK: 0 broken links under ${result.path}`);
+        } else {
+          console.log(`Found ${result.broken.length} broken link(s) under ${result.path}:`);
+          for (const b of result.broken) {
+            console.log(`  ${b.sourcePath} -> ${b.targetPath}\t(${b.sourceTitle})`);
+          }
+          process.exitCode = 1;
+        }
+        return;
+      }
+
+      const result = await apiRequest<{
+        path: string;
+        entry: FsEntry;
+        links: DocumentLinksSummary;
+      }>(`/api/fs/links?${qs}`);
+
+      if (options.json) {
+        console.log(JSON.stringify(result, null, 2));
+        return;
+      }
+
+      const { outbound, backlinks } = result.links;
+      console.log(`Outbound (${outbound.length}):`);
+      if (outbound.length === 0) {
+        console.log("  (none)");
+      } else {
+        for (const item of outbound) {
+          const status = item.broken ? "[broken]" : `[${item.kind}]`;
+          console.log(`  ${status}\t${item.path}\t${item.title}`);
+        }
+      }
+
+      console.log(`Backlinks (${backlinks.length}):`);
+      if (backlinks.length === 0) {
+        console.log("  (none)");
+      } else {
+        for (const item of backlinks) {
+          console.log(`  [${item.kind}]\t${item.path}\t${item.title}`);
+        }
+      }
     });
 
   program

@@ -40,11 +40,12 @@
 
 ## 文档空间与存储模型
 
-- 文章存储已重构为「文档空间 + 树形索引 + 文档/资产分离」：`spaces`、`space_nodes`、`documents`、`assets`、`document_assets`、`document_date_events`；旧表 `posts`、`folders`、`post_date_events` 已废弃。
+- 文章存储已重构为「文档空间 + 树形索引 + 文档/资产分离」：`spaces`、`space_nodes`、`documents`、`assets`、`document_assets`、`document_date_events`、`node_links`；旧表 `posts`、`folders`、`post_date_events` 已废弃。
 - 权限以 `spaces.visibility`（`public` | `private`）为统一边界，文档不再区分草稿/发布/归档状态；空间资产统一存放于 `spaces/` 对象前缀下，本地模式禁用静态直链，必须经 `/api/assets/:id/raw` 鉴权读取。
 - `space_nodes` 支持飞书式层级：`folder` 与 `doc` 均可挂载子节点；`documents` 支持 `markdown` 与 `lexical` 富文本双视图（富文本保存时同步生成派生 Markdown 写入 `content`，Markdown/CLI 保存时清空过期 `rich_content`），并预留 `view_count` / `last_viewed_at` 排序字段。
+- 站内链接统一使用相对路径（如 `./拆解`）或与 CLI 一致的虚拟路径（如 `/topics/分类/话题/原文`，不写 `/spaces` 前缀或百分号编码）；后端通过 `node_links` 维护节点级双向关联，并在 `mv`/重命名/跨空间迁移时自动重写受影响的入链与跨目录相对出链（不修改上游文档 `updated_at`）。
 - 历史数据幂等迁移：`pnpm --filter @blogus/server migrate-spaces`（支持 `-- --dry-run`）；确认迁移无误后可用 `server/src/scripts/drop-legacy-post-tables.sql` 清理旧表。
-- `blogus-cli` 提供面向 Agent 的类文件系统命令集：`space ls/create/set/rm`、`ls`、`tree`、`stat`、`cat`、`mkdir`、`write`、`put`、`get`、`mv`、`rm`（均支持 `--json`）。
+- `blogus-cli` 提供面向 Agent 的类文件系统命令集：`space ls/create/set/rm`、`ls`、`tree`、`stat`、`cat`、`mkdir`、`write`、`put`、`get`、`mv`、`rm`、`links`（支持 `--check` 断链巡检，全部命令均支持 `--json`）。
 - 导航与入口约束：顶栏 `Navigation.tsx` 仅保留访客导航（文章 `/posts`、时间线 `/timeline`、笔记 `/notes`），不放「知识库」与「管理」；「管理」入口放页脚 `Footer.tsx` 指向 `/admin`，登录后直接展示知识库卡片视图，不向访客暴露公开知识库总览页（`/spaces` 重定向至 `/admin`）。架构细节见 [docs/document-spaces.md](./docs/document-spaces.md)。
 
 ## 发版流程

@@ -14,11 +14,13 @@ import {
   FileTextIcon,
   FloppyDiskIcon,
   FolderIcon,
+  FolderOpenIcon,
   FolderPlusIcon,
   GlobeHemisphereWestIcon,
   ImageIcon,
   ListIcon,
   LockSimpleIcon,
+  MagnifyingGlassIcon,
   NotePencilIcon,
   PencilSimpleIcon,
   PlusIcon,
@@ -85,9 +87,16 @@ interface ContainerOption {
   depth: number;
 }
 
-function flattenContainerNodes(items: SpaceNodeTreeItem[], depth = 0): ContainerOption[] {
+function flattenContainerNodes(
+  items: SpaceNodeTreeItem[],
+  depth = 0,
+  excludeSubtreeId?: string
+): ContainerOption[] {
   const out: ContainerOption[] = [];
   for (const item of items) {
+    if (excludeSubtreeId && item.id === excludeSubtreeId) {
+      continue;
+    }
     if (item.kind !== "asset") {
       out.push({
         id: item.id,
@@ -98,7 +107,7 @@ function flattenContainerNodes(items: SpaceNodeTreeItem[], depth = 0): Container
         depth
       });
       if (item.children.length > 0) {
-        out.push(...flattenContainerNodes(item.children, depth + 1));
+        out.push(...flattenContainerNodes(item.children, depth + 1, excludeSubtreeId));
       }
     }
   }
@@ -268,10 +277,14 @@ export function SpaceWorkspacePage() {
   } | null>(null);
   const [actionDialog, setActionDialog] = useState<{
     node: SpaceNodeTreeItem;
-    mode: "menu" | "rename" | "move";
+    mode: "menu" | "rename" | "relocate" | "move";
     renameValue: string;
     submitting?: boolean;
   } | null>(null);
+
+  // 当前空间内移动位置状态
+  const [relocateParentId, setRelocateParentId] = useState<string | null>(null);
+  const [relocateFilter, setRelocateFilter] = useState("");
 
   // 跨空间迁移弹窗状态
   const [moveSpaces, setMoveSpaces] = useState<Space[]>([]);
@@ -628,6 +641,70 @@ export function SpaceWorkspacePage() {
     [notify]
   );
 
+  const openRelocateMode = () => {
+    if (!actionDialog) return;
+    setRelocateParentId(actionDialog.node.parentId ?? null);
+    setRelocateFilter("");
+    setActionDialog((prev) => (prev ? { ...prev, mode: "relocate" } : null));
+  };
+
+  const relocateOptions = useMemo(() => {
+    if (!actionDialog || actionDialog.mode !== "relocate") return [];
+    const all = flattenContainerNodes(tree, 0, actionDialog.node.id);
+    const q = relocateFilter.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter(
+      (opt) => opt.title.toLowerCase().includes(q) || opt.path.toLowerCase().includes(q)
+    );
+  }, [actionDialog, relocateFilter, tree]);
+
+  const handleSubmitRelocate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!actionDialog || !space) return;
+    const targetNode = actionDialog.node;
+    if ((targetNode.parentId ?? null) === relocateParentId) {
+      setActionDialog(null);
+      return;
+    }
+
+    setActionDialog((prev) => (prev ? { ...prev, submitting: true } : null));
+    try {
+      const res = await updateSpaceNode(targetNode.id, {
+        parentId: relocateParentId
+      });
+      setActionDialog(null);
+      notify("已移动位置", "success");
+
+      if (relocateParentId) {
+        setExpandedIds((prev) => {
+          const next = new Set(prev);
+          next.add(relocateParentId);
+          return next;
+        });
+      }
+
+      const isViewingMovedSubtree =
+        currentPath === targetNode.path || currentPath.startsWith(`${targetNode.path}/`);
+
+      if (isViewingMovedSubtree) {
+        const subSuffix = currentPath.slice(targetNode.path.length);
+        const containers = flattenContainerNodes(tree, 0, targetNode.id);
+        const parentContainer = relocateParentId
+          ? containers.find((c) => c.id === relocateParentId)
+          : null;
+        const basePath = parentContainer ? parentContainer.path : `/${space.slug}`;
+        const nextPath = `${basePath}/${res.node.name}${subSuffix}`;
+        closeMobileSidebar();
+        navigate(buildSpaceDocHref(nextPath));
+      } else {
+        await loadWorkspace();
+      }
+    } catch (cause) {
+      setActionDialog((prev) => (prev ? { ...prev, submitting: false } : null));
+      notify(cause instanceof Error ? cause.message : "移动位置失败", "error");
+    }
+  };
+
   const openMoveMode = async () => {
     if (!space || !user) return;
     setActionDialog((prev) => (prev ? { ...prev, mode: "move" } : null));
@@ -677,17 +754,21 @@ export function SpaceWorkspacePage() {
       });
       setActionDialog(null);
       notify(`已将「${targetNode.title}」迁移至「${targetSpace.name}」`, "success");
+      if (res.warnings && res.warnings.length > 0) {
+        notify(`注意：${res.warnings[0]}`, "info");
+      }
 
       const isViewingMovedSubtree =
         currentPath === targetNode.path || currentPath.startsWith(`${targetNode.path}/`);
 
       if (isViewingMovedSubtree) {
+        const subSuffix = currentPath.slice(targetNode.path.length);
         const containers = flattenContainerNodes(moveTargetTree);
         const parentContainer = moveTargetParentId
           ? containers.find((c) => c.id === moveTargetParentId)
           : null;
         const basePath = parentContainer ? parentContainer.path : `/${targetSpace.slug}`;
-        const nextPath = `${basePath}/${res.node.name}`;
+        const nextPath = `${basePath}/${res.node.name}${subSuffix}`;
         closeMobileSidebar();
         navigate(buildSpaceDocHref(nextPath));
       } else {
@@ -1065,7 +1146,7 @@ export function SpaceWorkspacePage() {
                   />
                   {mdPreviewOpen && (
                     <div className="min-h-0 overflow-y-auto p-4 md:p-6">
-                      <MarkdownView content={draftContent || "*预览区域*"} />
+                      <MarkdownView content={draftContent || "*预览区域*"} currentPath={currentPath} />
                     </div>
                   )}
                 </div>
@@ -1131,10 +1212,13 @@ export function SpaceWorkspacePage() {
                       <div className="py-8 font-mono text-xs text-muted-foreground">渲染富文本文档...</div>
                     }
                   >
-                    <LazyLexicalReadOnlyView editorState={doc.richContent as SerializedEditorState} />
+                    <LazyLexicalReadOnlyView
+                      currentPath={currentPath}
+                      editorState={doc.richContent as SerializedEditorState}
+                    />
                   </Suspense>
                 ) : (
-                  <MarkdownView content={doc.content || "*暂无正文内容*"} />
+                  <MarkdownView content={doc.content || "*暂无正文内容*"} currentPath={currentPath} />
                 )}
 
                 {children.length > 0 && (
@@ -1152,6 +1236,75 @@ export function SpaceWorkspacePage() {
                         </Link>
                       ))}
                     </div>
+                  </section>
+                )}
+
+                {doc.links && (doc.links.backlinks.length > 0 || doc.links.outbound.length > 0) && (
+                  <section className="mt-10 space-y-6 border-t border-border/70 pt-6">
+                    {doc.links.backlinks.length > 0 && (
+                      <div>
+                        <h2 className="m-0 mb-3 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                          引用本文（{doc.links.backlinks.length}）
+                        </h2>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {doc.links.backlinks.map((item) => (
+                            <Link
+                              key={`in-${item.path}`}
+                              to={buildSpaceDocHref(item.path, item.spaceSlug)}
+                              className="group flex min-w-0 flex-col justify-center rounded-xl border border-border bg-card/40 px-3.5 py-2.5 transition hover:border-accent"
+                            >
+                              <span className="truncate text-sm font-medium text-foreground group-hover:text-accent">
+                                {item.title}
+                              </span>
+                              <span className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+                                {item.path}
+                              </span>
+                            </Link>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {doc.links.outbound.length > 0 && (
+                      <div>
+                        <h2 className="m-0 mb-3 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                          本文引用（{doc.links.outbound.length}）
+                        </h2>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {doc.links.outbound.map((item) =>
+                            item.broken ? (
+                              <div
+                                key={`out-${item.path}`}
+                                className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-dashed border-border/80 bg-muted/20 px-3.5 py-2.5 opacity-80"
+                              >
+                                <div className="min-w-0">
+                                  <div className="truncate text-sm text-muted-foreground">{item.title}</div>
+                                  <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground/80">
+                                    {item.path}
+                                  </div>
+                                </div>
+                                <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[10px] text-muted-foreground">
+                                  待创建
+                                </span>
+                              </div>
+                            ) : (
+                              <Link
+                                key={`out-${item.path}`}
+                                to={buildSpaceDocHref(item.path, item.spaceSlug)}
+                                className="group flex min-w-0 flex-col justify-center rounded-xl border border-border bg-card/40 px-3.5 py-2.5 transition hover:border-accent"
+                              >
+                                <span className="truncate text-sm font-medium text-foreground group-hover:text-accent">
+                                  {item.title}
+                                </span>
+                                <span className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+                                  {item.path}
+                                </span>
+                              </Link>
+                            )
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </section>
                 )}
               </article>
@@ -1427,7 +1580,7 @@ export function SpaceWorkspacePage() {
             aria-modal="true"
             aria-label="节点操作"
             className={`w-full rounded-t-2xl border border-border bg-background p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:pb-5 ${
-              actionDialog.mode === "move" ? "max-w-md" : "max-w-sm"
+              actionDialog.mode === "move" || actionDialog.mode === "relocate" ? "max-w-md" : "max-w-sm"
             }`}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1438,11 +1591,13 @@ export function SpaceWorkspacePage() {
                   <h2 className="m-0 truncate text-sm font-semibold text-foreground">
                     {actionDialog.mode === "rename"
                       ? "重命名"
-                      : actionDialog.mode === "move"
-                        ? "迁移到其他空间"
-                        : actionDialog.node.title}
+                      : actionDialog.mode === "relocate"
+                        ? "移动位置"
+                        : actionDialog.mode === "move"
+                          ? "迁移到其他空间"
+                          : actionDialog.node.title}
                   </h2>
-                  {actionDialog.mode === "move" && (
+                  {(actionDialog.mode === "move" || actionDialog.mode === "relocate") && (
                     <p className="m-0 mt-0.5 truncate text-xs text-muted-foreground">
                       资源：{actionDialog.node.title}
                     </p>
@@ -1478,6 +1633,14 @@ export function SpaceWorkspacePage() {
                 )}
                 <button
                   type="button"
+                  onClick={openRelocateMode}
+                  className="flex h-11 items-center gap-3 rounded-xl border border-border bg-card/50 px-3.5 text-sm text-foreground transition hover:border-accent hover:bg-muted/40"
+                >
+                  <FolderOpenIcon className="h-4 w-4 text-muted-foreground" />
+                  移动位置
+                </button>
+                <button
+                  type="button"
                   onClick={() => void openMoveMode()}
                   className="flex h-11 items-center gap-3 rounded-xl border border-border bg-card/50 px-3.5 text-sm text-foreground transition hover:border-accent hover:bg-muted/40"
                 >
@@ -1503,6 +1666,122 @@ export function SpaceWorkspacePage() {
                   删除
                 </button>
               </div>
+            ) : actionDialog.mode === "relocate" ? (
+              <form onSubmit={(e) => void handleSubmitRelocate(e)} className="space-y-3.5">
+                <div className="relative">
+                  <MagnifyingGlassIcon className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    type="text"
+                    value={relocateFilter}
+                    onChange={(e) => setRelocateFilter(e.target.value)}
+                    placeholder="搜索目标目录或父文档..."
+                    className="h-9 w-full rounded-xl border border-border bg-background pl-8 pr-8 text-xs text-foreground outline-none focus:border-accent"
+                  />
+                  {relocateFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setRelocateFilter("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                      aria-label="清空搜索"
+                    >
+                      <XIcon className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="max-h-60 space-y-1 overflow-y-auto rounded-xl border border-border bg-card/30 p-1.5">
+                  {!relocateFilter.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setRelocateParentId(null)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                        relocateParentId === null
+                          ? "bg-accent/15 font-medium text-accent"
+                          : "text-foreground/85 hover:bg-muted/60"
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2 truncate">
+                        <FolderIcon className="h-3.5 w-3.5 shrink-0 text-amber-500/90" />
+                        <span className="truncate">空间根目录（/{space?.slug}）</span>
+                      </span>
+                      {(actionDialog.node.parentId ?? null) === null && (
+                        <span className="shrink-0 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          当前位置
+                        </span>
+                      )}
+                    </button>
+                  )}
+
+                  {relocateOptions.length === 0 && relocateFilter.trim() ? (
+                    <p className="py-6 text-center text-xs text-muted-foreground">没有匹配的目标目录</p>
+                  ) : (
+                    relocateOptions.map((opt) => {
+                      const selected = relocateParentId === opt.id;
+                      const isCurrentParent = actionDialog.node.parentId === opt.id;
+                      const searching = Boolean(relocateFilter.trim());
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setRelocateParentId(opt.id)}
+                          style={{ paddingLeft: searching ? "10px" : `${opt.depth * 14 + 10}px` }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg py-2 pr-2.5 text-left text-xs transition ${
+                            selected
+                              ? "bg-accent/15 font-medium text-accent"
+                              : "text-foreground/85 hover:bg-muted/60"
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <NodeIcon node={{ kind: opt.kind, icon: opt.icon }} />
+                              <span className="truncate">{opt.title}</span>
+                            </div>
+                            {searching && (
+                              <div className="mt-0.5 truncate pl-6 font-mono text-[10px] text-muted-foreground">
+                                {opt.path}
+                              </div>
+                            )}
+                          </div>
+                          {isCurrentParent && (
+                            <span className="shrink-0 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                              当前位置
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {actionDialog.node.children.length > 0 && (
+                  <p className="m-0 rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+                    该节点包含子内容，将连同其下所有子文档、子目录与附件一并移动，并自动更新站内链接。
+                  </p>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={actionDialog.submitting}
+                    onClick={() =>
+                      setActionDialog((prev) => (prev ? { ...prev, mode: "menu" } : null))
+                    }
+                    className="h-10 rounded-xl border border-border px-4 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    返回
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={
+                      actionDialog.submitting ||
+                      (actionDialog.node.parentId ?? null) === relocateParentId
+                    }
+                    className="h-10 rounded-xl bg-primary px-5 text-xs font-medium text-primary-foreground disabled:opacity-50"
+                  >
+                    {actionDialog.submitting ? "移动中..." : "确认移动"}
+                  </button>
+                </div>
+              </form>
             ) : actionDialog.mode === "move" ? (
               <form onSubmit={(e) => void handleSubmitMove(e)} className="space-y-4">
                 {moveLoadingSpaces ? (

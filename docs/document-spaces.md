@@ -12,6 +12,7 @@ Blogus 采用 **「文档空间 + 树形索引 + 文档/资产分离」** 的存
 | `assets` | 图片与文件元数据 | `space_id`、`storage_driver`、`bucket`、`object_key`、`filename`、`mime_type`、`size_bytes`、`sha256` |
 | `document_assets` | 文档内嵌资产引用关系 | 联合主键 `(document_id, asset_id)` |
 | `document_date_events` | 日历日期索引 | `space_id`、`document_id`、`event_date`、`title`、`published_at`（公开日历查询按 `spaces.visibility = 'public'` 实时过滤） |
+| `node_links` | 站内空间链接与双向关联索引 | 联合主键 `(source_doc_id, target_path)`、`target_node_id`（外键关联 `space_nodes.id`，删除时置空保留悬空记录以便巡检） |
 
 ## 2. 权限与文件安全
 
@@ -24,14 +25,20 @@ Blogus 采用 **「文档空间 + 树形索引 + 文档/资产分离」** 的存
 - **富文本视图保存**：`content_format = 'lexical'`，写入 `rich_content`（Lexical `SerializedEditorState`），同时前端自动导出派生 Markdown 写入 `content`，确保 `blogus-cli cat`、搜索与阅读时长估算始终同步。
 - **Markdown 视图或 CLI 保存**：`content_format = 'markdown'`，更新 `content` 并清空过期 `rich_content`，下次切换到富文本视图时由最新 Markdown 重建 Lexical 状态，避免双源不同步。
 
-## 4. `blogus-cli` 文件系统视角
+## 4. 站内链接与迁移防断链
+
+- **双端统一写法**：Markdown 与富文本正文直接书写**相对路径**（如 `./拆解`、`../其他话题/原文`）或**与 CLI 一致的虚拟绝对路径**（如 `/topics/职场与组织管理/B站-降本与增效/拆解`，无需 `/spaces` 前缀与百分号编码）；前端渲染器自动解析相对路径并映射为 SPA 路由原地无刷新切换。
+- **自动吸附与迁移随动**：文档保存时提取站内链接写入 `node_links`（目标未创建时暂存为悬空链，目标创建后自动吸附绑定 `target_node_id`）。当任意目录或文档改名、移动或跨空间迁移时，事务内自动重写所有受影响的上游入链与跨目录相对出链（同步更新 Markdown 与 Lexical JSON，且不污染文档原 `updated_at`）。
+- **权限隔离与永久短链**：文档详情自动附带双向关联（`outbound` 与 `backlinks`），严格按访问者的空间可读权限过滤，不向匿名访客暴露私有空间节点；同时支持 `/n/:nodeId`（`GET /api/nodes/:id/locate`）按永久节点 ID 重定向至最新路径。
+
+## 5. `blogus-cli` 文件系统视角
 
 所有空间与节点统一映射为虚拟路径 `/<space-slug>/<segment1>/<segment2>`，后端提供 `/api/fs/*` 一次性完成路径解析：
 
 - **飞书式文档挂子文档的 CLI 语义**：`cat /space/doc` 读取文档正文，`ls /space/doc` 列出其下挂的子文档/附件，`tree /space` 以 `[doc+]` 标示带子节点的文档。
-- **常用命令**（均支持 `--json`）：`space ls/create/set/rm`、`ls`、`tree`、`stat`、`cat`、`mkdir`、`write`、`put`、`get`、`mv`、`rm`。
+- **常用命令**（均支持 `--json`）：`space ls/create/set/rm`、`ls`、`tree`、`stat`、`cat`、`mkdir`、`write`、`put`、`get`、`mv`、`rm`、`links`（支持 `links <space-or-folder> --check` 巡检悬空断链）。
 
-## 5. 历史数据迁移与旧表清理
+## 6. 历史数据迁移与旧表清理
 
 - 幂等迁移脚本：[server/src/scripts/migrate-posts-to-spaces.ts](../server/src/scripts/migrate-posts-to-spaces.ts)（复用原 `posts.id` 与 `folders.id`，支持 `--dry-run`）。
 - 清理旧表 SQL：[server/src/scripts/drop-legacy-post-tables.sql](../server/src/scripts/drop-legacy-post-tables.sql)（仅在确认迁移验收无误并备份后手动执行）。

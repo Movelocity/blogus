@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import { sendApiError } from "../http/errors.js";
 import { DrizzleAssetRepository, type AssetRepository } from "../repositories/assets.js";
 import { DrizzleDocumentRepository, type DocumentRepository } from "../repositories/documents.js";
+import { DrizzleNodeLinkRepository, type NodeLinkRepository } from "../repositories/node-links.js";
 import {
   buildNodePathMap,
   buildNodeTree,
@@ -18,6 +19,7 @@ import {
   type SpaceRepository
 } from "../repositories/spaces.js";
 import {
+  fsLinksQuerySchema,
   fsMkdirBodySchema,
   fsMoveBodySchema,
   fsPathQuerySchema,
@@ -30,6 +32,7 @@ export interface FsRouteRepositories {
   nodes: SpaceNodeRepository;
   documents: DocumentRepository;
   assets: AssetRepository;
+  links?: NodeLinkRepository;
 }
 
 type FsRepoFactory = (app: FastifyInstance) => FsRouteRepositories;
@@ -88,7 +91,8 @@ export function createFsRoutes(
     spaces: new DrizzleSpaceRepository(app.db),
     nodes: new DrizzleSpaceNodeRepository(app.db),
     documents: new DrizzleDocumentRepository(app.db),
-    assets: new DrizzleAssetRepository(app.db)
+    assets: new DrizzleAssetRepository(app.db),
+    links: new DrizzleNodeLinkRepository(app.db)
   })
 ): FastifyPluginAsync {
   return async (app) => {
@@ -275,9 +279,88 @@ export function createFsRoutes(
       }
 
       const asset = resolved.node.assetId ? await repos.assets.getAssetById(resolved.node.assetId) : undefined;
+      const links =
+        resolved.node.docId && repos.links
+          ? await repos.links.getDocumentLinksSummary(
+              resolved.node.docId,
+              resolved.node.id,
+              request.currentUser
+            )
+          : undefined;
       return {
         entry: nodeToFsEntry(space, resolved.node, resolved.path),
-        ...(asset ? { asset } : {})
+        ...(asset ? { asset } : {}),
+        ...(links ? { links } : {})
+      };
+    });
+
+    // GET /api/fs/links?path=/...&check=true|false
+    app.get<{ Querystring: unknown }>("/links", { preHandler: app.authenticate }, async (request, reply) => {
+      const query = fsLinksQuerySchema.parse(request.query);
+      const segments = splitFsPath(query.path);
+      if (segments.length < 1) {
+        return sendApiError(reply, 400, "invalid_path", "Specify at least /<space>");
+      }
+
+      const [spaceSlug, ...rest] = segments;
+      const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+      if (!space || !canReadSpace(space, request.currentUser)) {
+        return sendApiError(reply, 404, "not_found", `Path not found: ${query.path}`);
+      }
+
+      if (!repos.links) {
+        return {
+          path: `/${segments.join("/")}`,
+          ...(query.check ? { broken: [] } : { links: { outbound: [], backlinks: [] } })
+        };
+      }
+
+      if (query.check) {
+        const prefix = rest.length > 0 ? `/${space.slug}/${rest.join("/")}` : undefined;
+        if (rest.length > 0) {
+          const resolved = await repos.nodes.resolvePathInSpace(space.id, space.slug, rest);
+          if (!resolved) {
+            return sendApiError(reply, 404, "not_found", `Path not found: ${query.path}`);
+          }
+        }
+        const broken = await repos.links.findBrokenLinksInSpace(space.id, prefix);
+        return {
+          path: prefix ?? `/${space.slug}`,
+          broken
+        };
+      }
+
+      if (rest.length === 0) {
+        return sendApiError(
+          reply,
+          400,
+          "not_a_document",
+          `Specify a document path, or pass --check to scan space /${space.slug} for broken links`
+        );
+      }
+
+      const resolved = await repos.nodes.resolvePathInSpace(space.id, space.slug, rest);
+      if (!resolved) {
+        return sendApiError(reply, 404, "not_found", `Path not found: ${query.path}`);
+      }
+      if (resolved.node.kind !== "doc" || !resolved.node.docId) {
+        return sendApiError(
+          reply,
+          400,
+          "not_a_document",
+          `Path is a ${resolved.node.kind}; specify a document path or pass --check to scan broken links under ${resolved.path}`
+        );
+      }
+
+      const links = await repos.links.getDocumentLinksSummary(
+        resolved.node.docId,
+        resolved.node.id,
+        request.currentUser
+      );
+      return {
+        path: resolved.path,
+        entry: nodeToFsEntry(space, resolved.node, resolved.path),
+        links
       };
     });
 
@@ -619,9 +702,42 @@ export function createFsRoutes(
       const pathMap = buildNodePathMap(dstSpace.slug, allDstNodes);
       const newPath = moved ? (pathMap.get(moved.id) ?? `/${dstSpace.slug}/${moved.name}`) : input.dst;
 
+      let warnings: string[] | undefined;
+      if (
+        moved &&
+        srcSpace.id !== dstSpace.id &&
+        srcSpace.visibility === "private" &&
+        dstSpace.visibility === "public" &&
+        repos.links
+      ) {
+        const childrenMap = new Map<string | null, SpaceNode[]>();
+        for (const n of allDstNodes) {
+          const arr = childrenMap.get(n.parentId) ?? [];
+          arr.push(n);
+          childrenMap.set(n.parentId, arr);
+        }
+        const byId = new Map(allDstNodes.map((n) => [n.id, n]));
+        const docIds: string[] = [];
+        const stack = [moved.id];
+        while (stack.length > 0) {
+          const cur = stack.pop()!;
+          const item = byId.get(cur);
+          if (!item) continue;
+          if (item.docId) docIds.push(item.docId);
+          for (const ch of childrenMap.get(cur) ?? []) {
+            stack.push(ch.id);
+          }
+        }
+        const foundWarnings = await repos.links.findPrivateOutboundWarnings(docIds);
+        if (foundWarnings.length > 0) {
+          warnings = foundWarnings;
+        }
+      }
+
       return {
         node: moved,
-        path: newPath
+        path: newPath,
+        ...(warnings ? { warnings } : {})
       };
     });
 
