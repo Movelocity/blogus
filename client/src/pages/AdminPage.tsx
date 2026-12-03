@@ -3,36 +3,30 @@ import { Link, useNavigate } from "react-router";
 import {
   ArrowLeftIcon,
   BooksIcon,
+  GearSixIcon,
   GlobeIcon,
   LockSimpleIcon,
   MagnifyingGlassIcon,
   PlusIcon,
   SignOutIcon,
-  TrashIcon,
   XIcon
 } from "@phosphor-icons/react";
 import type { CurrentUser, Space, SpaceVisibility } from "@blogus/shared";
 import { logout, whoami } from "../lib/api";
-import { createSpace, deleteSpace, listSpaces, updateSpace } from "../lib/spaces-api";
+import { createSpace, listSpaces, updateSpace } from "../lib/spaces-api";
+import {
+  getSpaceGradient,
+  normalizeSpaceSlugPreview,
+  SpaceSettingsDialog
+} from "../components/spaces/SpaceSettingsDialog";
 import { formatPostPageTitle } from "../lib/documentTitle";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { ToastView, useToast } from "../lib/toast";
 
-const CARD_GRADIENTS = [
-  "from-sky-500/20 via-indigo-500/15 to-transparent",
-  "from-emerald-500/20 via-teal-500/15 to-transparent",
-  "from-amber-500/20 via-orange-500/15 to-transparent",
-  "from-violet-500/20 via-fuchsia-500/15 to-transparent",
-  "from-rose-500/20 via-pink-500/15 to-transparent",
-  "from-cyan-500/20 via-blue-500/15 to-transparent"
-];
-
-function getGradient(slug: string) {
-  let hash = 0;
-  for (let i = 0; i < slug.length; i += 1) {
-    hash = (hash * 31 + slug.charCodeAt(i)) >>> 0;
-  }
-  return CARD_GRADIENTS[hash % CARD_GRADIENTS.length];
+function sortSpaces(list: Space[]): Space[] {
+  return [...list].sort(
+    (a, b) => a.sortOrder - b.sortOrder || a.createdAt.localeCompare(b.createdAt)
+  );
 }
 
 export function AdminPage() {
@@ -47,8 +41,9 @@ export function AdminPage() {
   const [query, setQuery] = useState("");
   const [visibilityFilter, setVisibilityFilter] = useState<"all" | SpaceVisibility>("all");
 
-  // 新建知识库弹窗
+  // 新建知识库弹窗与空间设置弹窗
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingSpace, setEditingSpace] = useState<Space | null>(null);
   const [newName, setNewName] = useState("");
   const [newSlug, setNewSlug] = useState("");
   const [newDescription, setNewDescription] = useState("");
@@ -91,20 +86,21 @@ export function AdminPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim() || !newSlug.trim()) {
-      notify("请填写空间名称与路径标识（slug）", "error");
+    const normalizedSlug = normalizeSpaceSlugPreview(newSlug);
+    if (!newName.trim() || !normalizedSlug) {
+      notify("请填写空间名称，并使用字母、数字、连字符或下划线作为路径标识", "error");
       return;
     }
     setSubmitting(true);
     try {
       const res = await createSpace({
         name: newName.trim(),
-        slug: newSlug.trim(),
+        slug: normalizedSlug,
         description: newDescription.trim(),
         icon: newIcon.trim() || undefined,
         visibility: newVisibility
       });
-      setSpaces((prev) => [...prev, res.space]);
+      setSpaces((prev) => sortSpaces([...prev, res.space]));
       setCreateOpen(false);
       setNewName("");
       setNewSlug("");
@@ -128,19 +124,6 @@ export function AdminPage() {
       notify(`「${space.name}」已切换为${next === "public" ? "公开" : "私有"}`, "success");
     } catch (cause) {
       notify(cause instanceof Error ? cause.message : "权限更新失败", "error");
-    }
-  };
-
-  const handleDelete = async (space: Space) => {
-    if (!window.confirm(`确定删除空间「${space.name}」及其所有文档和文件吗？此操作不可恢复。`)) {
-      return;
-    }
-    try {
-      await deleteSpace(space.id);
-      setSpaces((prev) => prev.filter((s) => s.id !== space.id));
-      notify(`已删除空间「${space.name}」`, "success");
-    } catch (cause) {
-      notify(cause instanceof Error ? cause.message : "删除失败", "error");
     }
   };
 
@@ -254,90 +237,110 @@ export function AdminPage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredSpaces.map((space) => (
-              <div
-                key={space.id}
-                className="group relative flex flex-col overflow-hidden rounded-2xl border border-border bg-card/60 transition hover:border-accent/60 hover:shadow-lg"
-              >
-                <Link
-                  to={`/spaces/${space.slug}`}
-                  className={`relative flex h-32 flex-col justify-between bg-gradient-to-br p-5 ${getGradient(space.slug)}`}
-                  style={
-                    space.coverImageUrl
-                      ? {
-                          backgroundImage: `linear-gradient(to bottom, rgba(0,0,0,0.35), rgba(0,0,0,0.65)), url(${space.coverImageUrl})`,
-                          backgroundSize: "cover",
-                          backgroundPosition: "center"
-                        }
-                      : undefined
-                  }
+            {filteredSpaces.map((space) => {
+              const hasCover = Boolean(space.coverImageUrl);
+              return (
+                <div
+                  key={space.id}
+                  className="group relative flex flex-col overflow-hidden rounded-2xl border border-border bg-card/60 transition hover:border-accent/60 hover:shadow-lg"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium backdrop-blur-sm ${
-                        space.visibility === "public"
-                          ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-300"
-                          : "bg-amber-500/20 text-amber-700 dark:text-amber-300"
-                      }`}
-                    >
-                      {space.visibility === "public" ? (
-                        <>
-                          <GlobeIcon className="h-3 w-3" /> 公开
-                        </>
-                      ) : (
-                        <>
-                          <LockSimpleIcon className="h-3 w-3" /> 私有
-                        </>
+                  <Link
+                    to={`/spaces/${space.slug}`}
+                    className={`relative flex h-32 flex-col justify-between bg-gradient-to-br p-5 ${getSpaceGradient(space.slug)}`}
+                    style={
+                      hasCover
+                        ? {
+                            backgroundImage: `linear-gradient(to bottom, rgba(0,0,0,0.38), rgba(0,0,0,0.68)), url(${space.coverImageUrl})`,
+                            backgroundSize: "cover",
+                            backgroundPosition: "center"
+                          }
+                        : undefined
+                    }
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium backdrop-blur-sm ${
+                          hasCover
+                            ? space.visibility === "public"
+                              ? "bg-emerald-500/30 text-emerald-200"
+                              : "bg-amber-500/30 text-amber-200"
+                            : space.visibility === "public"
+                              ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-300"
+                              : "bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                        }`}
+                      >
+                        {space.visibility === "public" ? (
+                          <>
+                            <GlobeIcon className="h-3 w-3" /> 公开
+                          </>
+                        ) : (
+                          <>
+                            <LockSimpleIcon className="h-3 w-3" /> 私有
+                          </>
+                        )}
+                      </span>
+                      <span
+                        className={`font-mono text-[11px] ${
+                          hasCover ? "text-white/80" : "text-muted-foreground"
+                        }`}
+                      >
+                        /{space.slug}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {space.icon && <span className="text-xl">{space.icon}</span>}
+                      <h2
+                        className={`m-0 line-clamp-1 text-lg font-semibold transition ${
+                          hasCover
+                            ? "text-white drop-shadow-xs group-hover:opacity-90"
+                            : "text-foreground group-hover:text-accent"
+                        }`}
+                      >
+                        {space.name}
+                      </h2>
+                    </div>
+                  </Link>
+
+                  <div className="flex flex-1 flex-col justify-between gap-4 p-5">
+                    <p className="m-0 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
+                      {space.description || "暂无空间简介"}
+                    </p>
+
+                    <div className="flex items-center justify-between border-t border-border/60 pt-3">
+                      <Link
+                        to={`/spaces/${space.slug}`}
+                        className="text-xs font-medium text-accent hover:underline"
+                      >
+                        进入空间 →
+                      </Link>
+
+                      {canManage(space) && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleVisibility(space)}
+                            className="rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground transition hover:border-accent hover:text-foreground"
+                            title="切换公开/私有权限"
+                          >
+                            设为{space.visibility === "public" ? "私有" : "公开"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingSpace(space)}
+                            className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground transition hover:border-accent hover:text-foreground"
+                            title="编辑空间基本信息与设置"
+                          >
+                            <GearSixIcon className="h-3.5 w-3.5" />
+                            设置
+                          </button>
+                        </div>
                       )}
-                    </span>
-                    <span className="font-mono text-[11px] text-muted-foreground">/{space.slug}</span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {space.icon && <span className="text-xl">{space.icon}</span>}
-                    <h2 className="m-0 line-clamp-1 text-lg font-semibold text-foreground transition group-hover:text-accent">
-                      {space.name}
-                    </h2>
-                  </div>
-                </Link>
-
-                <div className="flex flex-1 flex-col justify-between gap-4 p-5">
-                  <p className="m-0 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
-                    {space.description || "暂无空间简介"}
-                  </p>
-
-                  <div className="flex items-center justify-between border-t border-border/60 pt-3">
-                    <Link
-                      to={`/spaces/${space.slug}`}
-                      className="text-xs font-medium text-accent hover:underline"
-                    >
-                      进入空间 →
-                    </Link>
-
-                    {canManage(space) && (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleVisibility(space)}
-                          className="rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground transition hover:border-accent hover:text-foreground"
-                          title="切换公开/私有权限"
-                        >
-                          设为{space.visibility === "public" ? "私有" : "公开"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDelete(space)}
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive"
-                          title="删除空间"
-                        >
-                          <TrashIcon className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </main>
@@ -434,6 +437,20 @@ export function AdminPage() {
           </div>
         </div>
       )}
+
+      <SpaceSettingsDialog
+        space={editingSpace}
+        onClose={() => setEditingSpace(null)}
+        onSaved={(updated) => {
+          setSpaces((prev) => sortSpaces(prev.map((s) => (s.id === updated.id ? updated : s))));
+          setEditingSpace(null);
+        }}
+        onDeleted={(deleted) => {
+          setSpaces((prev) => prev.filter((s) => s.id !== deleted.id));
+          setEditingSpace(null);
+        }}
+        notify={notify}
+      />
 
       <ToastView toasts={toasts} onDismiss={dismiss} />
     </div>

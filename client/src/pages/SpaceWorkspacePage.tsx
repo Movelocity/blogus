@@ -16,6 +16,7 @@ import {
   FolderIcon,
   FolderOpenIcon,
   FolderPlusIcon,
+  GearSixIcon,
   GlobeHemisphereWestIcon,
   ImageIcon,
   LinkIcon,
@@ -63,6 +64,7 @@ import { lexicalStateToMarkdown, markdownToLexicalState } from "../features/rich
 import { insertLinkCardAtCursor } from "../components/rich-editor/insertBlocks";
 import { LinkCardDialog } from "../components/rich-editor/LinkCardDialog";
 import { AssetPreview } from "../components/spaces/AssetPreview";
+import { SpaceSettingsDialog } from "../components/spaces/SpaceSettingsDialog";
 import type { SaveStatus } from "../components/rich-editor/context";
 
 const LazyRichEditor = lazy(() =>
@@ -268,7 +270,8 @@ export function SpaceWorkspacePage() {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [treeFilter, setTreeFilter] = useState("");
 
-  // 新建弹窗与节点更多操作弹窗
+  // 新建弹窗、节点更多操作弹窗与空间设置弹窗
+  const [spaceSettingsOpen, setSpaceSettingsOpen] = useState(false);
   const [createDialog, setCreateDialog] = useState<{
     parentId: string | null;
     parentTitle?: string;
@@ -908,6 +911,21 @@ export function SpaceWorkspacePage() {
             <span className="truncate text-sm font-semibold text-foreground">{space?.name}</span>
           </Link>
 
+          {canEdit && space && (
+            <button
+              type="button"
+              onClick={() => {
+                closeMobileSidebar();
+                setSpaceSettingsOpen(true);
+              }}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-muted hover:text-foreground"
+              title="空间设置"
+              aria-label="空间设置"
+            >
+              <GearSixIcon className="h-4 w-4" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
@@ -1388,12 +1406,43 @@ export function SpaceWorkspacePage() {
           ) : (
             /* 空间根或文件夹视图 */
             <div className="mx-auto max-w-4xl px-6 py-8 md:px-10">
+              {!node && space?.coverImageUrl && (
+                <div
+                  className="mb-6 h-36 w-full rounded-2xl border border-border bg-cover bg-center sm:h-44"
+                  style={{ backgroundImage: `url(${space.coverImageUrl})` }}
+                />
+              )}
+
               <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border/70 pb-6">
-                <div>
-                  <h1 className="m-0 text-3xl font-semibold text-foreground">
-                    {node ? node.title : space?.name}
+                <div className="min-w-0 flex-1">
+                  {!node && space && (
+                    <div className="mb-2.5 flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                          space.visibility === "public"
+                            ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+                            : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                        }`}
+                      >
+                        {space.visibility === "public" ? (
+                          <>
+                            <GlobeHemisphereWestIcon className="h-3 w-3" /> 公开空间
+                          </>
+                        ) : (
+                          <>
+                            <LockSimpleIcon className="h-3 w-3" /> 私有空间
+                          </>
+                        )}
+                      </span>
+                      <span className="font-mono text-xs text-muted-foreground">/{space.slug}</span>
+                    </div>
+                  )}
+
+                  <h1 className="m-0 flex items-center gap-2.5 text-3xl font-semibold text-foreground">
+                    {!node && space?.icon && <span className="text-3xl leading-none">{space.icon}</span>}
+                    <span className="truncate">{node ? node.title : space?.name}</span>
                   </h1>
-                  <p className="m-0 mt-2 text-sm text-muted-foreground">
+                  <p className="m-0 mt-2 text-sm leading-relaxed text-muted-foreground">
                     {node ? `目录路径：${currentPath}` : space?.description || "选择左侧目录浏览文档，或创建新内容。"}
                   </p>
                 </div>
@@ -1428,6 +1477,16 @@ export function SpaceWorkspacePage() {
                       <UploadSimpleIcon className="h-4 w-4" />
                       上传文件
                     </button>
+                    {!node && space && (
+                      <button
+                        type="button"
+                        onClick={() => setSpaceSettingsOpen(true)}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-xs text-muted-foreground transition hover:border-accent hover:text-foreground"
+                      >
+                        <GearSixIcon className="h-4 w-4" />
+                        空间设置
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -1973,6 +2032,31 @@ export function SpaceWorkspacePage() {
           </div>
         </div>
       )}
+
+      <SpaceSettingsDialog
+        space={spaceSettingsOpen ? space : null}
+        lockSlugChange={editing}
+        onClose={() => setSpaceSettingsOpen(false)}
+        onSaved={(updated, previousSlug) => {
+          setSpace(updated);
+          setSpaceSettingsOpen(false);
+          if (updated.slug !== previousSlug) {
+            const suffix = currentPath.startsWith(`/${previousSlug}/`)
+              ? currentPath.slice(previousSlug.length + 1)
+              : "";
+            const nextVirtualPath = `/${updated.slug}${suffix}`;
+            const search = isFullscreen ? "?fullscreen=1" : "";
+            navigate(`${buildSpaceDocHref(nextVirtualPath, updated.slug)}${search}`, {
+              replace: true
+            });
+          }
+        }}
+        onDeleted={() => {
+          setSpaceSettingsOpen(false);
+          navigate("/admin", { replace: true });
+        }}
+        notify={notify}
+      />
 
       <LinkCardDialog
         open={linkCardOpen}
