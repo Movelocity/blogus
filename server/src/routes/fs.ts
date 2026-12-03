@@ -1,6 +1,7 @@
 import type { FsEntry, FsTreeNode, Space, SpaceNode, SpaceNodeTreeItem } from "@blogus/shared";
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import { sendApiError } from "../http/errors.js";
+import { buildSpaceDocSearchMeta, type SearchDocumentsScopeSpace } from "../lib/doc-search.js";
 import { DrizzleAssetRepository, type AssetRepository } from "../repositories/assets.js";
 import { DrizzleDocumentRepository, type DocumentRepository } from "../repositories/documents.js";
 import { DrizzleNodeLinkRepository, type NodeLinkRepository } from "../repositories/node-links.js";
@@ -24,6 +25,7 @@ import {
   fsMoveBodySchema,
   fsPathQuerySchema,
   fsRmQuerySchema,
+  fsSearchQuerySchema,
   fsWriteBodySchema
 } from "../schema/spaces.js";
 
@@ -246,6 +248,63 @@ export function createFsRoutes(
       return {
         path: found.path,
         tree: [treeItemToFsTree(space, found, query.depth)]
+      };
+    });
+
+    // GET /api/fs/search?q=...&path=/...&tag=...&limit=20
+    app.get<{ Querystring: unknown }>("/search", { preHandler: app.authenticate }, async (request, reply) => {
+      const query = fsSearchQuerySchema.parse(request.query);
+      const segments = splitFsPath(query.path);
+
+      const scopes: SearchDocumentsScopeSpace[] = [];
+      let scopePath = "/";
+
+      if (segments.length === 0) {
+        const readableSpaces = await repos.spaces.listSpaces(request.currentUser);
+        for (const space of readableSpaces) {
+          const nodes = await repos.nodes.listNodesBySpace(space.id);
+          scopes.push({
+            space,
+            nodeMetaByDocId: buildSpaceDocSearchMeta(space.slug, nodes)
+          });
+        }
+      } else {
+        const [spaceSlug, ...rest] = segments;
+        const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+        if (!space || !canReadSpace(space, request.currentUser)) {
+          return sendApiError(reply, 404, "not_found", `Path not found: ${query.path}`);
+        }
+
+        let subtreePrefix: string | undefined;
+        if (rest.length > 0) {
+          const resolved = await repos.nodes.resolvePathInSpace(space.id, space.slug, rest);
+          if (!resolved) {
+            return sendApiError(reply, 404, "not_found", `Path not found: ${query.path}`);
+          }
+          subtreePrefix = resolved.path;
+          scopePath = resolved.path;
+        } else {
+          scopePath = `/${space.slug}`;
+        }
+
+        const nodes = await repos.nodes.listNodesBySpace(space.id);
+        scopes.push({
+          space,
+          nodeMetaByDocId: buildSpaceDocSearchMeta(space.slug, nodes, subtreePrefix)
+        });
+      }
+
+      const hits = await repos.documents.searchDocuments({
+        scopes,
+        q: query.q || undefined,
+        tag: query.tag,
+        limit: query.limit
+      });
+
+      return {
+        path: scopePath,
+        query: query.q ?? "",
+        hits
       };
     });
 

@@ -85,14 +85,16 @@ scripts/      部署相关脚本
 
 | 命令 | 说明 |
 | --- | --- |
-| `blogus-cli login` | 无参时走浏览器登录（推荐）；`-e/-p` 密码登录、`-t` 保存已有 token 为备选 |
+| `blogus-cli remote [ls/use/set/rm]` | 查看或切换远端环境（如 `local` / `prod`），各环境独立保存登录 token；也支持单次 `-R <remote>` 临时指定 |
+| `blogus-cli login` | 无参时走设备码/浏览器登录；`-e/-p` 密码登录、`-t` 保存已有 token 为备选 |
 | `blogus-cli register` | 注册用户；首个用户成为管理员，后续需邀请码 |
 | `blogus-cli logout` | 吊销会话并清理本地 token |
 | `blogus-cli whoami` | 查看当前登录用户 |
 | `blogus-cli invite list/create/disable` | 管理邀请码 |
 | `blogus-cli space ls/create/set/rm` | 管理文档空间及公开/私有权限 |
-| `blogus-cli ls / tree / stat` | 以文件系统视角浏览空间、目录、文档与资产（支持 `--json`） |
-| `blogus-cli cat / write / mkdir` | 读取或写入文档 Markdown、创建目录（支持 `-p` 与 stdin） |
+| `blogus-cli ls / tree / stat` | 以文件系统视角浏览空间、目录、文档与资产（`tree` 默认去重折叠叶子，传 `--full` 展开；全部路径参数支持直接传网页 URL 或 `/n/:id` 短链） |
+| `blogus-cli search [query...]` | 跨可读空间检索文档标题、路径、标签、摘要与正文片段（支持 `-p /space`、`--tag`、无参/`--recent` 查看最近修改） |
+| `blogus-cli cat / write / mkdir` | 读取或写入文档 Markdown、创建目录（`cat` 支持直接传网页 URL 或短链；`write` 支持 `-p` 与 stdin） |
 | `blogus-cli put / get / mv / rm` | 上传/下载图片与文件、移动/重命名/跨空间迁移（自动同步站内引用）、递归删除 |
 | `blogus-cli links <path>` | 查看文档正向引用与反向链接，或加 `--check` 巡检空间/目录下的悬空断链 |
 | `blogus-cli upload <path>` | 上传文件并打印 URL |
@@ -120,7 +122,7 @@ blogus-cli login
 | `POST/PATCH/DELETE /api/nodes` | 空间节点增删改、拖拽重排、迁移自动修链与 `/:id/locate` 节点路径定位 |
 | `GET/PATCH /api/documents/:id` | 文档读写、Markdown / Lexical 富文本双视图、双向链接关联与资产引用同步 |
 | `POST/GET/DELETE /api/assets` | 空间图片/文件上传与 `/:id/raw` 权限受控读取 |
-| `GET/POST/PUT/DELETE /api/fs/*` | 类文件系统路径接口（`ls/tree/stat/read/links/mkdir/write/put/move/rm`） |
+| `GET/POST/PUT/DELETE /api/fs/*` | 类文件系统路径接口（`ls/tree/search/stat/read/links/mkdir/write/put/move/rm`） |
 | `GET /api/public/documents` | 跨公开空间聚合公开文档索引 |
 | `GET /api/public/calendar` | 跨公开空间聚合日历索引 |
 | `POST /api/upload` | 上传文件 |

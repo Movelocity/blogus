@@ -18,6 +18,7 @@ import {
   FolderPlusIcon,
   GlobeHemisphereWestIcon,
   ImageIcon,
+  LinkIcon,
   ListIcon,
   LockSimpleIcon,
   MagnifyingGlassIcon,
@@ -1007,6 +1008,20 @@ export function SpaceWorkspacePage() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {node && !editing && currentPath && (
+              <button
+                type="button"
+                title={`复制虚拟路径：${currentPath}`}
+                onClick={async () => {
+                  const ok = await copyText(currentPath);
+                  notify(ok ? `已复制路径：${currentPath}` : "复制失败", ok ? "success" : "error");
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs text-muted-foreground hover:text-foreground"
+              >
+                <LinkIcon className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">复制路径</span>
+              </button>
+            )}
             {doc && !editing && (
               <>
                 <button
@@ -1617,6 +1632,19 @@ export function SpaceWorkspacePage() {
 
             {actionDialog.mode === "menu" ? (
               <div className="grid gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const targetPath = actionDialog.node.path;
+                    setActionDialog(null);
+                    const ok = await copyText(targetPath);
+                    notify(ok ? `已复制路径：${targetPath}` : "复制失败", ok ? "success" : "error");
+                  }}
+                  className="flex h-11 items-center gap-3 rounded-xl border border-border bg-card/50 px-3.5 text-sm text-foreground transition hover:border-accent hover:bg-muted/40"
+                >
+                  <LinkIcon className="h-4 w-4 text-muted-foreground" />
+                  复制虚拟路径
+                </button>
                 {actionDialog.node.kind !== "asset" && (
                   <button
                     type="button"

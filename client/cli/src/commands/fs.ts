@@ -4,13 +4,16 @@ import type {
   DocumentLinksSummary,
   FsBrokenLinkEntry,
   FsEntry,
+  FsSearchHit,
   FsTreeNode,
   SpaceAsset,
   SpaceDocument,
   SpaceNode
 } from "@blogus/shared";
 import type { Command } from "commander";
+import { compactHitTitle, formatTreeLines } from "../lib/format-tree.js";
 import { apiFetchRaw, apiRequest } from "../lib/http.js";
+import { parseCliTargetInput, resolveCliTarget } from "../lib/target.js";
 
 const MIME_BY_EXT: Record<string, string> = {
   ".png": "image/png",
@@ -52,17 +55,12 @@ function formatKindBadge(entry: FsEntry): string {
   return "file";
 }
 
-function printTree(nodes: FsTreeNode[], prefix = "") {
-  nodes.forEach((node, index) => {
-    const isLast = index === nodes.length - 1;
-    const connector = isLast ? "└── " : "├── ";
-    const badge = `[${formatKindBadge(node)}]`;
-    const titlePart = node.title && node.title !== node.name ? `  (${node.title})` : "";
-    console.log(`${prefix}${connector}${node.name} ${badge}${titlePart}`);
-    if (node.children.length > 0) {
-      printTree(node.children, `${prefix}${isLast ? "    " : "│   "}`);
-    }
-  });
+function normalizeWritePath(raw: string): string {
+  const parsed = parseCliTargetInput(raw);
+  if (parsed.kind === "node") {
+    throw new Error(`Short link /n/${parsed.nodeId} cannot be used as a creation target; pass a virtual path instead.`);
+  }
+  return parsed.path;
 }
 
 async function readStdin(): Promise<string> {
@@ -109,9 +107,10 @@ export function registerFsCommands(program: Command) {
   program
     .command("ls")
     .description("List spaces or directory/document children")
-    .argument("[path]", "Virtual path (default: /)", "/")
+    .argument("[path]", "Virtual path or web URL (default: /)", "/")
     .option("--json", "Output raw JSON")
-    .action(async (path: string, options: { json?: boolean }) => {
+    .action(async (rawPath: string, options: { json?: boolean }) => {
+      const path = await resolveCliTarget(rawPath);
       const qs = new URLSearchParams({ path });
       const result = await apiRequest<{ path: string; entries: FsEntry[] }>(`/api/fs/ls?${qs}`);
       if (options.json) {
@@ -128,11 +127,13 @@ export function registerFsCommands(program: Command) {
 
   program
     .command("tree")
-    .description("Display spaces and nodes in a tree view")
-    .argument("[path]", "Virtual path (default: /)", "/")
+    .description("Display spaces and nodes in a compact, deduplicated tree view")
+    .argument("[path]", "Virtual path or web URL (default: /)", "/")
     .option("-d, --depth <depth>", "Max tree depth")
+    .option("--full", "Expand all leaf nodes and keep full raw titles")
     .option("--json", "Output raw JSON")
-    .action(async (path: string, options: { depth?: string; json?: boolean }) => {
+    .action(async (rawPath: string, options: { depth?: string; full?: boolean; json?: boolean }) => {
+      const path = await resolveCliTarget(rawPath);
       const qs = new URLSearchParams({ path });
       if (options.depth) qs.set("depth", options.depth);
       const result = await apiRequest<{ path: string; tree: FsTreeNode[] }>(`/api/fs/tree?${qs}`);
@@ -141,15 +142,83 @@ export function registerFsCommands(program: Command) {
         return;
       }
       console.log(result.path);
-      printTree(result.tree);
+      for (const line of formatTreeLines(result.tree, { full: options.full })) {
+        console.log(line);
+      }
     });
+
+  program
+    .command("search")
+    .alias("find")
+    .description("Search documents across readable spaces by keyword, tag, or list recent updates")
+    .argument("[query...]", "Search keywords (omit to list most recently updated documents)")
+    .option("-p, --path <path>", "Scope to a space or directory path (default: /)", "/")
+    .option("--tag <tag>", "Filter by tag")
+    .option("-n, --limit <limit>", "Max results (1-100, default: 20)", "20")
+    .option("-r, --recent", "List most recently updated documents (default when query is omitted)")
+    .option("--json", "Output raw JSON")
+    .action(
+      async (
+        queryParts: string[],
+        options: { path: string; tag?: string; limit: string; recent?: boolean; json?: boolean }
+      ) => {
+        const scopePath = await resolveCliTarget(options.path);
+        const queryText = queryParts.join(" ").trim();
+        const qs = new URLSearchParams({
+          path: scopePath,
+          limit: options.limit
+        });
+        if (queryText) qs.set("q", queryText);
+        if (options.tag) qs.set("tag", options.tag);
+
+        const result = await apiRequest<{
+          path: string;
+          query: string;
+          hits: FsSearchHit[];
+        }>(`/api/fs/search?${qs}`);
+
+        if (options.json) {
+          console.log(JSON.stringify(result, null, 2));
+          return;
+        }
+
+        if (result.hits.length === 0) {
+          console.log("(no matching documents)");
+          return;
+        }
+
+        const tokens = queryText
+          ? queryText
+              .toLowerCase()
+              .split(/\s+/)
+              .filter(Boolean)
+          : [];
+
+        for (const hit of result.hits) {
+          const shortTitle = compactHitTitle(hit.path, hit.title);
+          const titlePart = shortTitle ? `  (${shortTitle})` : "";
+          const datePart = `  [${hit.updatedAt.slice(0, 10)}]`;
+          const tagPart = hit.tags.length > 0 ? `  #${hit.tags.join(" #")}` : "";
+          console.log(`${hit.path}${titlePart}${datePart}${tagPart}`);
+
+          if (tokens.length > 0 && hit.snippet) {
+            const headerLower = `${hit.path} ${hit.title}`.toLowerCase();
+            const needsContext = tokens.some((t) => !headerLower.includes(t));
+            if (needsContext) {
+              console.log(`  ↳ ${hit.snippet}`);
+            }
+          }
+        }
+      }
+    );
 
   program
     .command("stat")
     .description("Show metadata for a space, folder, document, or asset")
-    .argument("<path>", "Virtual path")
+    .argument("<path>", "Virtual path, web URL, or /n/<nodeId>")
     .option("--json", "Output raw JSON")
-    .action(async (path: string, options: { json?: boolean }) => {
+    .action(async (rawPath: string, options: { json?: boolean }) => {
+      const path = await resolveCliTarget(rawPath);
       const qs = new URLSearchParams({ path });
       const result = await apiRequest<{
         entry: FsEntry;
@@ -183,10 +252,11 @@ export function registerFsCommands(program: Command) {
   program
     .command("cat")
     .description("Print document Markdown content to stdout")
-    .argument("<path>", "Document virtual path (e.g. /blog/hello)")
+    .argument("<path>", "Document virtual path, web URL, or /n/<nodeId>")
     .option("--frontmatter", "Include YAML frontmatter header")
     .option("--json", "Output raw JSON")
-    .action(async (path: string, options: { frontmatter?: boolean; json?: boolean }) => {
+    .action(async (rawPath: string, options: { frontmatter?: boolean; json?: boolean }) => {
+      const path = await resolveCliTarget(rawPath);
       const qs = new URLSearchParams({ path });
       const result = await apiRequest<{
         kind: "doc" | "asset";
@@ -218,7 +288,8 @@ export function registerFsCommands(program: Command) {
     .option("-t, --title <title>", "Display title")
     .option("-p, --parents", "Create missing parent folders automatically")
     .option("--json", "Output raw JSON")
-    .action(async (path: string, options: { title?: string; parents?: boolean; json?: boolean }) => {
+    .action(async (rawPath: string, options: { title?: string; parents?: boolean; json?: boolean }) => {
+      const path = normalizeWritePath(rawPath);
       const result = await apiRequest<{ path: string; node: SpaceNode; created: boolean }>("/api/fs/mkdir", {
         method: "POST",
         body: JSON.stringify({
@@ -247,7 +318,7 @@ export function registerFsCommands(program: Command) {
     .option("--json", "Output raw JSON")
     .action(
       async (
-        path: string,
+        rawPath: string,
         options: {
           file?: string;
           title?: string;
@@ -258,6 +329,7 @@ export function registerFsCommands(program: Command) {
           json?: boolean;
         }
       ) => {
+        const path = normalizeWritePath(rawPath);
         const content = options.file ? await readFile(options.file, "utf8") : await readStdin();
 
         const result = await apiRequest<{
@@ -297,9 +369,10 @@ export function registerFsCommands(program: Command) {
     .action(
       async (
         localFile: string,
-        remotePath: string,
+        rawRemotePath: string,
         options: { title?: string; parents?: boolean; json?: boolean }
       ) => {
+        const remotePath = normalizeWritePath(rawRemotePath);
         const buffer = await readFile(localFile);
         const filename = basename(localFile);
         const mimeType = guessMimeType(localFile);
@@ -330,9 +403,10 @@ export function registerFsCommands(program: Command) {
   program
     .command("get")
     .description("Download a document or asset to a local file")
-    .argument("<remotePath>", "Remote virtual path")
+    .argument("<remotePath>", "Remote virtual path, web URL, or /n/<nodeId>")
     .argument("[localFile]", "Destination local file path")
-    .action(async (remotePath: string, localFile?: string) => {
+    .action(async (rawRemotePath: string, localFile?: string) => {
+      const remotePath = await resolveCliTarget(rawRemotePath);
       const qs = new URLSearchParams({ path: remotePath });
       const result = await apiRequest<{
         kind: "doc" | "asset";
@@ -364,10 +438,12 @@ export function registerFsCommands(program: Command) {
   program
     .command("mv")
     .description("Move or rename a node (supports moving across spaces)")
-    .argument("<src>", "Source virtual path")
+    .argument("<src>", "Source virtual path or web URL")
     .argument("<dst>", "Destination virtual path")
     .option("--json", "Output raw JSON")
-    .action(async (src: string, dst: string, options: { json?: boolean }) => {
+    .action(async (rawSrc: string, rawDst: string, options: { json?: boolean }) => {
+      const src = await resolveCliTarget(rawSrc);
+      const dst = normalizeWritePath(rawDst);
       const result = await apiRequest<{ node: SpaceNode; path: string; warnings?: string[] }>(
         "/api/fs/move",
         {
@@ -390,10 +466,11 @@ export function registerFsCommands(program: Command) {
   program
     .command("links")
     .description("Inspect outbound/backlinks of a document, or scan broken internal links with --check")
-    .argument("<path>", "Virtual path (document path, or space/folder path when --check is set)")
+    .argument("<path>", "Virtual path, web URL, or /n/<nodeId> (or space/folder path when --check is set)")
     .option("-c, --check", "Scan space or subtree for broken internal links")
     .option("--json", "Output raw JSON")
-    .action(async (path: string, options: { check?: boolean; json?: boolean }) => {
+    .action(async (rawPath: string, options: { check?: boolean; json?: boolean }) => {
+      const path = await resolveCliTarget(rawPath);
       const qs = new URLSearchParams({
         path,
         check: options.check ? "true" : "false"
@@ -452,10 +529,11 @@ export function registerFsCommands(program: Command) {
   program
     .command("rm")
     .description("Remove a node from a space")
-    .argument("<path>", "Virtual path to remove")
+    .argument("<path>", "Virtual path or web URL to remove")
     .option("-r, --recursive", "Recursively delete node and all descendants")
     .option("--json", "Output raw JSON")
-    .action(async (path: string, options: { recursive?: boolean; json?: boolean }) => {
+    .action(async (rawPath: string, options: { recursive?: boolean; json?: boolean }) => {
+      const path = await resolveCliTarget(rawPath);
       const qs = new URLSearchParams({
         path,
         recursive: options.recursive ? "true" : "false"

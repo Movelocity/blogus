@@ -11,6 +11,7 @@ import type {
   DocumentLinkItem,
   DocumentLinksSummary,
   FsBrokenLinkEntry,
+  FsSearchHit,
   PublicDocumentSummary,
   Space,
   SpaceAsset,
@@ -23,6 +24,11 @@ import type {
 import multipart from "@fastify/multipart";
 import Fastify from "fastify";
 import { apiErrorHandler, sendApiError } from "../http/errors.js";
+import {
+  rankSearchCandidates,
+  tokenizeSearchQuery,
+  type SearchDocumentsInSpacesOptions
+} from "../lib/doc-search.js";
 import {
   extractInternalLinkPaths,
   rewriteLexicalInternalLinks,
@@ -539,6 +545,36 @@ class InMemorySpaceStore
 
   async listPublicCalendarByMonth(): Promise<DocumentCalendarMonthIndex> {
     return { index: {} };
+  }
+
+  async searchDocuments(options: SearchDocumentsInSpacesOptions): Promise<FsSearchHit[]> {
+    const limit = options.limit ?? 20;
+    const activeScopes = options.scopes.filter((s) => s.nodeMetaByDocId.size > 0);
+    const spaceIds = new Set(activeScopes.map((s) => s.space.id));
+    const candidates = Array.from(this.docs.values())
+      .filter((d) => {
+        if (!spaceIds.has(d.spaceId)) return false;
+        if (options.tag && !d.tags.includes(options.tag)) return false;
+        return true;
+      })
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((d) => ({
+        id: d.id,
+        spaceId: d.spaceId,
+        title: d.title,
+        excerpt: d.excerpt,
+        content: d.content,
+        tags: d.tags,
+        updatedAt: d.updatedAt
+      }));
+
+    return rankSearchCandidates(
+      candidates,
+      activeScopes,
+      tokenizeSearchQuery(options.q),
+      options.q,
+      limit
+    );
   }
 
   async createAsset(input: CreateAssetRecordInput): Promise<SpaceAsset> {
@@ -1307,6 +1343,99 @@ test("internal links survive subtree move/cross-space migration, auto-bind dangl
   });
   assert.equal(locateRes.statusCode, 200);
   assert.equal(locateRes.json().path, "/blog/cost-cut/拆解");
+
+  await app.close();
+});
+
+test("GET /api/fs/search searches across readable spaces by path, ancestor title, tags, and content with isolation", async () => {
+  const store = new InMemorySpaceStore();
+  const app = await createTestApp(store);
+
+  await app.inject({
+    method: "POST",
+    url: "/api/spaces",
+    headers: { authorization: "Bearer owner" },
+    payload: { slug: "topics", name: "话题库", visibility: "private" }
+  });
+  await app.inject({
+    method: "POST",
+    url: "/api/spaces",
+    headers: { authorization: "Bearer owner" },
+    payload: { slug: "blog", name: "博客", visibility: "public" }
+  });
+
+  await app.inject({
+    method: "POST",
+    url: "/api/fs/mkdir",
+    headers: { authorization: "Bearer owner" },
+    payload: {
+      path: "/topics/认知成长/抖音-枕头材质与枕高选购",
+      title: "枕头怎么选，一条视频所有信息都说了",
+      parents: true
+    }
+  });
+
+  await app.inject({
+    method: "PUT",
+    url: "/api/fs/write",
+    headers: { authorization: "Bearer owner" },
+    payload: {
+      path: "/topics/认知成长/抖音-枕头材质与枕高选购/拆解",
+      title: "拆解 · 枕头怎么选，一条视频所有信息都说了",
+      content: "核心对比：乳胶枕与记忆棉在侧睡高度上的差异。",
+      tags: ["睡眠", "家居"]
+    }
+  });
+
+  await app.inject({
+    method: "PUT",
+    url: "/api/fs/write",
+    headers: { authorization: "Bearer owner" },
+    payload: {
+      path: "/blog/deploy-guide",
+      title: "生产部署笔记",
+      content: "使用 PM2 与 webhook 自动发布。",
+      tags: ["运维"]
+    }
+  });
+
+  // 1. 多词组合：一个词命中目录路径（抖音），另一个词命中正文（记忆棉），返回精简片段
+  const hitRes = await app.inject({
+    method: "GET",
+    url: `/api/fs/search?q=${encodeURIComponent("抖音 记忆棉")}`,
+    headers: { authorization: "Bearer owner" }
+  });
+  assert.equal(hitRes.statusCode, 200);
+  const hits = hitRes.json().hits as FsSearchHit[];
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].path, "/topics/认知成长/抖音-枕头材质与枕高选购/拆解");
+  assert.match(hits[0].snippet ?? "", /记忆棉/);
+
+  // 2. 其他登录用户搜不到 owner 的私有空间，只能搜到公开空间 /blog
+  const otherSearch = await app.inject({
+    method: "GET",
+    url: `/api/fs/search?q=${encodeURIComponent("枕头")}`,
+    headers: { authorization: "Bearer other" }
+  });
+  assert.equal(otherSearch.statusCode, 200);
+  assert.equal(otherSearch.json().hits.length, 0);
+
+  const otherPubSearch = await app.inject({
+    method: "GET",
+    url: `/api/fs/search?q=${encodeURIComponent("webhook")}`,
+    headers: { authorization: "Bearer other" }
+  });
+  assert.equal(otherPubSearch.json().hits.length, 1);
+  assert.equal(otherPubSearch.json().hits[0].path, "/blog/deploy-guide");
+
+  // 3. 限定子树 + 标签过滤 + 无 q 最近更新列表
+  const recentTopics = await app.inject({
+    method: "GET",
+    url: `/api/fs/search?path=${encodeURIComponent("/topics/认知成长")}&tag=${encodeURIComponent("睡眠")}`,
+    headers: { authorization: "Bearer owner" }
+  });
+  assert.equal(recentTopics.statusCode, 200);
+  assert.equal(recentTopics.json().hits.length, 1);
 
   await app.close();
 });

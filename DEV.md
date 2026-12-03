@@ -39,14 +39,18 @@ make reset-password
 ```bash
 make install-cli
 
+blogus-cli remote                                                    # 查看当前及已保存的远端环境（默认含 local）
+blogus-cli remote use local                                          # 切换到本地 127.0.0.1:3009（各环境登录态独立保存，随时 use prod 切回线上）
+blogus-cli -R local space ls                                         # 或不改默认环境，单条命令用 -R / --remote 临时访问指定环境
 blogus-cli login                                                     # 无参：浏览器/设备码登录
 blogus-cli space ls                                                  # 列出可访问的文档空间
 blogus-cli space create eng -n "研发文档" -v private                 # 创建私有空间
 blogus-cli space set eng -v public                                   # 切换空间公开/私有权限
 
 blogus-cli ls /                                                      # 根目录列出空间
-blogus-cli tree /blog                                                # 树形查看空间目录（文档可挂子文档）
-blogus-cli stat /blog/hello                                          # 查看节点元信息
+blogus-cli tree /blog                                                # 紧凑树形查看空间目录（自动折叠纯叶子、去重父标题；--full 展开）
+blogus-cli search 部署 -p /blog                                      # 跨可读空间按关键词/标签检索文档（无关键词时列出最近更新）
+blogus-cli stat /blog/hello                                          # 查看节点元信息（所有只读命令均支持直接传网页 URL 或 /n/:id 短链）
 blogus-cli mkdir -p /eng/backend/api                                 # 创建目录节点
 blogus-cli write /eng/backend/api/auth.md -f ./auth.md -t "鉴权设计" -p
 blogus-cli cat /eng/backend/api/auth.md --frontmatter                # 读取文档 Markdown 原文

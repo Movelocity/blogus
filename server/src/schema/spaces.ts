@@ -121,3 +121,10 @@ export const fsLinksQuerySchema = z.object({
     .transform((v) => v === true || v === "true")
     .default(false)
 });
+
+export const fsSearchQuerySchema = z.object({
+  q: z.string().trim().max(200).optional(),
+  path: z.string().default("/"),
+  tag: z.string().trim().min(1).max(60).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20)
+});

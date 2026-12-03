@@ -3,6 +3,7 @@ import type {
   DocumentCalendarMonthIndex,
   DocumentCalendarSummary,
   DocumentContentFormat,
+  FsSearchHit,
   PublicDocumentSummary,
   SpaceDocument,
   SpaceVisibility,
@@ -12,6 +13,11 @@ import { and, asc, desc, eq, gte, ilike, inArray, lt, or, sql } from "drizzle-or
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import * as schema from "../db/schema.js";
 import { assets, documentAssets, documentDateEvents, documents, spaceNodes, spaces } from "../db/schema.js";
+import {
+  rankSearchCandidates,
+  tokenizeSearchQuery,
+  type SearchDocumentsInSpacesOptions
+} from "../lib/doc-search.js";
 import { toSpaceAsset } from "./assets.js";
 import { getDocumentLinksSummary, syncDocumentNodeLinks } from "./node-links.js";
 import { buildNodePathMap, DrizzleSpaceNodeRepository } from "./space-nodes.js";
@@ -32,6 +38,7 @@ export interface DocumentRepository {
   updateDocument(id: string, input: UpdateDocumentInput, viewer?: CurrentUser): Promise<SpaceDocument | null>;
   listPublicDocuments(options?: ListPublicDocumentsOptions): Promise<PublicDocumentSummary[]>;
   listPublicCalendarByMonth(year: number, month: number): Promise<DocumentCalendarMonthIndex>;
+  searchDocuments(options: SearchDocumentsInSpacesOptions): Promise<FsSearchHit[]>;
 }
 
 function formatDateKey(date: Date): string {
@@ -366,5 +373,119 @@ export class DrizzleDocumentRepository implements DocumentRepository {
     }
 
     return { index };
+  }
+
+  async searchDocuments(options: SearchDocumentsInSpacesOptions): Promise<FsSearchHit[]> {
+    const limit = options.limit ?? 20;
+    const activeScopes = options.scopes.filter((s) => s.nodeMetaByDocId.size > 0);
+    if (activeScopes.length === 0) {
+      return [];
+    }
+
+    const spaceIds = activeScopes.map((s) => s.space.id);
+    const allAllowedDocIds: string[] = [];
+    for (const s of activeScopes) {
+      for (const docId of s.nodeMetaByDocId.keys()) {
+        allAllowedDocIds.push(docId);
+      }
+    }
+
+    const tokens = tokenizeSearchQuery(options.q);
+    const conditions = [inArray(documents.spaceId, spaceIds)];
+    if (allAllowedDocIds.length <= 500) {
+      conditions.push(inArray(documents.id, allAllowedDocIds));
+    }
+    if (options.tag) {
+      conditions.push(sql`${options.tag} = ANY(${documents.tags})`);
+    }
+
+    for (const token of tokens) {
+      const escaped = token.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+      const pattern = `%${escaped}%`;
+      const pathMatchedIds: string[] = [];
+      for (const s of activeScopes) {
+        for (const [docId, meta] of s.nodeMetaByDocId.entries()) {
+          if (
+            meta.path.toLowerCase().includes(token) ||
+            meta.ancestorTitles.toLowerCase().includes(token)
+          ) {
+            pathMatchedIds.push(docId);
+          }
+        }
+      }
+
+      conditions.push(
+        or(
+          ilike(documents.title, pattern),
+          ilike(documents.excerpt, pattern),
+          sql`array_to_string(${documents.tags}, ' ') ILIKE ${pattern}`,
+          ilike(documents.content, pattern),
+          ...(pathMatchedIds.length > 0 ? [inArray(documents.id, pathMatchedIds)] : [])
+        )!
+      );
+    }
+
+    if (tokens.length === 0) {
+      const rows = await this.db
+        .select({
+          id: documents.id,
+          spaceId: documents.spaceId,
+          title: documents.title,
+          excerpt: documents.excerpt,
+          tags: documents.tags,
+          updatedAt: documents.updatedAt
+        })
+        .from(documents)
+        .where(and(...conditions))
+        .orderBy(desc(documents.updatedAt))
+        .limit(Math.max(limit * 2, limit));
+
+      return rankSearchCandidates(
+        rows.map((r) => ({
+          id: r.id,
+          spaceId: r.spaceId,
+          title: r.title,
+          excerpt: r.excerpt ?? undefined,
+          content: "",
+          tags: r.tags ?? [],
+          updatedAt: r.updatedAt.toISOString()
+        })),
+        activeScopes,
+        [],
+        undefined,
+        limit
+      );
+    }
+
+    const rows = await this.db
+      .select({
+        id: documents.id,
+        spaceId: documents.spaceId,
+        title: documents.title,
+        excerpt: documents.excerpt,
+        content: documents.content,
+        tags: documents.tags,
+        updatedAt: documents.updatedAt
+      })
+      .from(documents)
+      .where(and(...conditions))
+      .orderBy(desc(documents.updatedAt))
+      .limit(Math.max(limit * 5, 100));
+
+    return rankSearchCandidates(
+      rows.map((r) => ({
+        id: r.id,
+        spaceId: r.spaceId,
+        title: r.title,
+        excerpt: r.excerpt ?? undefined,
+        content: r.content,
+        tags: r.tags ?? [],
+        updatedAt: r.updatedAt.toISOString()
+      })),
+      activeScopes,
+      tokens,
+      options.q,
+      limit
+    );
   }
 }

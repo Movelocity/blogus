@@ -350,3 +350,16 @@ export interface FsEntry {
 export interface FsTreeNode extends FsEntry {
   children: FsTreeNode[];
 }
+
+export interface FsSearchHit {
+  docId: string;
+  nodeId: string;
+  path: string;
+  title: string;
+  spaceSlug: string;
+  spaceVisibility: SpaceVisibility;
+  tags: string[];
+  excerpt?: string;
+  snippet?: string;
+  updatedAt: string;
+}

@@ -35,8 +35,9 @@ Blogus 采用 **「文档空间 + 树形索引 + 文档/资产分离」** 的存
 
 所有空间与节点统一映射为虚拟路径 `/<space-slug>/<segment1>/<segment2>`，后端提供 `/api/fs/*` 一次性完成路径解析：
 
-- **飞书式文档挂子文档的 CLI 语义**：`cat /space/doc` 读取文档正文，`ls /space/doc` 列出其下挂的子文档/附件，`tree /space` 以 `[doc+]` 标示带子节点的文档。
-- **常用命令**（均支持 `--json`）：`space ls/create/set/rm`、`ls`、`tree`、`stat`、`cat`、`mkdir`、`write`、`put`、`get`、`mv`、`rm`、`links`（支持 `links <space-or-folder> --check` 巡检悬空断链）。
+- **飞书式文档挂子文档的 CLI 语义**：`cat /space/doc` 读取文档正文，`ls /space/doc` 列出其下挂的子文档/附件，`tree /space` 默认折叠纯叶子并消除父标题复读以节省 Agent 上下文（`--full` 展开完整视图，以 `[doc+]` 标示带子节点的文档）。
+- **URL 与短链直读**：CLI 自动将完整前端 URL（含 `/spaces/...` 前缀与百分号编码）及永久短链 `/n/:nodeId` 归一化为虚拟路径，无需人工手动转换。
+- **常用命令**（均支持 `--json`）：`space ls/create/set/rm`、`ls`、`tree`、`search`（别名 `find`，跨可读空间搜路径/标题/标签/正文或 `--recent` 查看最近修改）、`stat`、`cat`、`mkdir`、`write`、`put`、`get`、`mv`、`rm`、`links`（支持 `links <space-or-folder> --check` 巡检悬空断链）。
 
 ## 6. 历史数据迁移与旧表清理
 
