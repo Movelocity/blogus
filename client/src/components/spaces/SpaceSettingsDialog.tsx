@@ -12,23 +12,6 @@ import {
 import type { Space, SpaceVisibility } from "@blogus/shared";
 import { deleteSpace, updateSpace, uploadSpaceAsset } from "../../lib/spaces-api";
 
-export const SPACE_CARD_GRADIENTS = [
-  "from-sky-500/20 via-indigo-500/15 to-transparent",
-  "from-emerald-500/20 via-teal-500/15 to-transparent",
-  "from-amber-500/20 via-orange-500/15 to-transparent",
-  "from-violet-500/20 via-fuchsia-500/15 to-transparent",
-  "from-rose-500/20 via-pink-500/15 to-transparent",
-  "from-cyan-500/20 via-blue-500/15 to-transparent"
-];
-
-export function getSpaceGradient(slug: string): string {
-  let hash = 0;
-  for (let i = 0; i < slug.length; i += 1) {
-    hash = (hash * 31 + slug.charCodeAt(i)) >>> 0;
-  }
-  return SPACE_CARD_GRADIENTS[hash % SPACE_CARD_GRADIENTS.length];
-}
-
 export function normalizeSpaceSlugPreview(input: string): string {
   return input
     .trim()
@@ -37,7 +20,7 @@ export function normalizeSpaceSlugPreview(input: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-const PRESET_ICONS = ["📚", "💡", "🛠️", "📝", "🗂️", "🌱", "🔬", "🎨"];
+export const PRESET_SPACE_ICONS = ["📚", "💡", "🛠️", "📝", "🗂️", "🌱", "🔬", "🎨"];
 
 export interface SpaceSettingsDialogProps {
   space: Space | null;
@@ -255,7 +238,7 @@ export function SpaceSettingsDialog({
                 {iconPickerOpen && (
                   <div className="absolute top-12 left-0 z-20 w-56 rounded-xl border border-border bg-background p-3 shadow-xl">
                     <div className="grid grid-cols-4 gap-1.5">
-                      {PRESET_ICONS.map((emoji) => (
+                      {PRESET_SPACE_ICONS.map((emoji) => (
                         <button
                           key={emoji}
                           type="button"

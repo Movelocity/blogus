@@ -46,7 +46,7 @@
 - 站内链接统一使用相对路径（如 `./拆解`）或与 CLI 一致的虚拟路径（如 `/topics/分类/话题/原文`，不写 `/spaces` 前缀或百分号编码）；后端通过 `node_links` 维护节点级双向关联，并在 `mv`/重命名/跨空间迁移时自动重写受影响的入链与跨目录相对出链（不修改上游文档 `updated_at`）。
 - 历史数据幂等迁移：`pnpm --filter @blogus/server migrate-spaces`（支持 `-- --dry-run`）；确认迁移无误后可用 `server/src/scripts/drop-legacy-post-tables.sql` 清理旧表。
 - `blogus-cli` 提供面向 Agent 的类文件系统命令集：`space ls/create/set/rm`、`ls`、`tree`（默认去重折叠叶子省上下文，`--full` 展开）、`search`（别名 `find`，跨可读空间搜路径/标题/标签/正文或列出最近修改）、`stat`、`cat`、`mkdir`、`write`、`put`、`get`、`mv`、`rm`、`links`（支持 `--check` 断链巡检，全部命令均支持 `--json`，只读路径参数支持直接传入完整网页 URL 或 `/n/:nodeId` 短链）。
-- 导航与入口约束：顶栏 `Navigation.tsx` 仅保留访客导航（文章 `/posts`、时间线 `/timeline`、笔记 `/notes`），不放「知识库」与「管理」；「管理」入口放页脚 `Footer.tsx` 指向 `/admin`，登录后直接展示知识库卡片视图，不向访客暴露公开知识库总览页（`/spaces` 重定向至 `/admin`）。架构细节见 [docs/document-spaces.md](./docs/document-spaces.md)。
+- 导航与入口约束：顶栏 `Navigation.tsx` 仅保留访客导航（文章 `/posts`、时间线 `/timeline`、笔记 `/notes`），不放「知识库」与「管理」；「管理」入口放页脚 `Footer.tsx` 指向 `/admin`，登录后直接展示知识库名录视图，不向访客暴露公开知识库总览页（`/spaces` 重定向至 `/admin`）。架构细节见 [docs/document-spaces.md](./docs/document-spaces.md)。
 
 ## 发版流程
 
