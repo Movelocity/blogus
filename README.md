@@ -81,6 +81,8 @@ scripts/      部署相关脚本
 | `/tools/rich-editor` | Lexical 富文本编辑器 POC；无需登录，草稿存浏览器 localStorage，登录后可上传图片/附件 |
 | `/tools/text-cards` | 登录专属卡片笔记（无限画布）；数据存 PostgreSQL，支持多工作区、语法高亮与 v1 JSON 备份 |
 
+Markdown 正文支持 ` ```svg ... ``` ` 代码块直接内联渲染为矢量插图并居中显示：合法 SVG 会跟随博客深浅主题（可用 `--foreground`、`--muted-foreground`、`--border`、`--card`、`--viz-series-1/6` 变量），普通图片同样居中；脚本、事件属性与外部引用会被清除以防 XSS。非法 SVG 仍按普通代码块展示。
+
 ### CLI
 
 | 命令 | 说明 |

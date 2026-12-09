@@ -962,6 +962,103 @@
   color: var(--foreground);
 }
 
+/* 内联 SVG 图形：```svg 代码块渲染为矢量插图 */
+.markdown-inline-svg {
+  margin: 1.5rem 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+
+.markdown-inline-svg__canvas {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  overflow-x: auto;
+}
+
+.markdown-inline-svg__canvas svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+}
+
+/* 普通图片：与 SVG 插图一致的居中形式 */
+.markdown-inline-img {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin: 1.5rem 0;
+  overflow-x: auto;
+}
+
+.markdown-inline-img img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.markdown-inline-svg--article {
+  margin-bottom: var(--article-element-space);
+}
+
+/* 让内联 SVG 中的主题变量跟随博客明暗主题 */
+.markdown-inline-svg__canvas {
+  --foreground: #1f2937;
+  --muted-foreground: #6b7280;
+  --border: #d1d5db;
+  --card: #ffffff;
+  --viz-series-1: #3b82f6;
+  --viz-series-6: #f59e0b;
+}
+
+.dark:root .markdown-inline-svg__canvas {
+  --foreground: #f3f4f6;
+  --muted-foreground: #9ca3af;
+  --border: #4b5563;
+  --card: #1f2937;
+  --viz-series-1: #60a5fa;
+  --viz-series-6: #fbbf24;
+}
+
+/* 内联 SVG 内常用的排版 class 与节点配色（对应 widget 风格的 SVG 源码） */
+.markdown-inline-svg__canvas .t { font-size: 14px; }
+.markdown-inline-svg__canvas .ts { font-size: 12px; }
+.markdown-inline-svg__canvas .th { font-size: 14px; font-weight: 500; }
+.markdown-inline-svg__canvas .arr {
+  stroke: var(--muted-foreground);
+  stroke-width: 1.5;
+  fill: none;
+}
+
+.markdown-inline-svg__canvas .c-amber {
+  --node-bg: #fef3c7;
+  --node-border: #f59e0b;
+  --node-text: #92400e;
+  --node-text-sub: #b45309;
+}
+.markdown-inline-svg__canvas .c-blue {
+  --node-bg: #dbeafe;
+  --node-border: #3b82f6;
+  --node-text: #1e40af;
+  --node-text-sub: #1d4ed8;
+}
+.dark:root .markdown-inline-svg__canvas .c-amber {
+  --node-bg: #422006;
+  --node-border: #f59e0b;
+  --node-text: #fde68a;
+  --node-text-sub: #fbbf24;
+}
+.dark:root .markdown-inline-svg__canvas .c-blue {
+  --node-bg: #172554;
+  --node-border: #60a5fa;
+  --node-text: #dbeafe;
+  --node-text-sub: #93c5fd;
+}
+
 .markdown-code-block--compact .markdown-code-block__header {
   padding: 8px 12px;
 }

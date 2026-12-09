@@ -355,6 +355,50 @@ function highlightCode(code: string, lang: string): string {
   return escapeHtml(code);
 }
 
+/**
+ * 清理用于内联渲染的 SVG，避免公开文章成为 XSS 入口。
+ * 返回 null 表示源码不是合法 SVG，调用方应退回代码块展示。
+ */
+function sanitizeInlineSvg(source: string): string | null {
+  if (typeof DOMParser === "undefined" || typeof XMLSerializer === "undefined") return null;
+
+  const doc = new DOMParser().parseFromString(source, "image/svg+xml");
+  if (doc.querySelector("parsererror")) return null;
+
+  const root = doc.documentElement;
+  if (root.localName !== "svg") return null;
+
+  const forbiddenTags = new Set(["script", "foreignObject", "style", "animate", "set", "handler", "audio", "video", "iframe"]);
+  const elements = [root, ...Array.from(root.querySelectorAll("*"))];
+  for (const el of elements) {
+    if (forbiddenTags.has(el.localName)) {
+      el.remove();
+      continue;
+    }
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase();
+      const value = attr.value.trim();
+      if (name.startsWith("on")) {
+        el.removeAttribute(attr.name);
+        continue;
+      }
+      // href / xlink:href：只放行片内引用 (#...) 与 data:image/...，其余外链一律移除
+      if (name === "href" || name.endsWith(":href")) {
+        if (!/^#/.test(value) && !/^data:image\//i.test(value)) {
+          el.removeAttribute(attr.name);
+        }
+        continue;
+      }
+      // url(...) 里可能夹带 javascript:/data:text/html
+      if (/url\s*\(\s*["']?(?:javascript:|data:text\/html)/i.test(value)) {
+        el.removeAttribute(attr.name);
+      }
+    }
+  }
+
+  return new XMLSerializer().serializeToString(root);
+}
+
 const INLINE_RE =
   /(!?\[([^\]]*)\]\(\s*(?:<([^>\n]+)>|((?:[^()\s]+|\([^()\s]*\))+))(?:\s+["'][^"']*["'])?\s*\)|`([^`]+)`|\$([^$\n]+?)\$|\*\*([^*]+)\*\*|\*([^*]+)\*|~~([^~]+)~~)/g;
 
@@ -400,14 +444,14 @@ function renderInline(
               <img alt={label} className="v2-gallery-img" src={imgSrc} />
             </button>,
           );
+        } else if (article) {
+          // 文章正文：样式交给 .markdown-content--article img，保持居中
+          nodes.push(<img alt={label} key={key} src={imgSrc} />);
         } else {
           nodes.push(
-            <img
-              alt={label}
-              className={article ? undefined : "my-6 max-h-[560px] object-contain rounded-xl shadow-sm"}
-              key={key}
-              src={imgSrc}
-            />,
+            <div className="markdown-inline-img" key={key}>
+              <img alt={label} className="max-h-[560px] object-contain rounded-xl shadow-sm" src={imgSrc} />
+            </div>,
           );
         }
       } else {
@@ -542,6 +586,25 @@ function MarkdownCodeBlock({
   );
 }
 
+function InlineSvgFigure({
+  safeSvg,
+  article = false,
+}: {
+  safeSvg: string;
+  article?: boolean;
+}) {
+  return (
+    <figure className={`markdown-inline-svg${article ? " markdown-inline-svg--article" : ""}`}>
+      <div
+        className="markdown-inline-svg__canvas"
+        role="img"
+        aria-label="SVG 矢量插图"
+        dangerouslySetInnerHTML={{ __html: safeSvg }}
+      />
+    </figure>
+  );
+}
+
 export function MarkdownView({
   content,
   emptyText = "暂无内容",
@@ -635,6 +698,15 @@ export function MarkdownView({
         }
 
         if (block.type === "code") {
+          // ```svg 代码块：合法 SVG 直接内联渲染为矢量图，其余按普通代码块处理
+          if (block.lang.trim().toLowerCase() === "svg") {
+            const safeSvg = sanitizeInlineSvg(block.text);
+            if (safeSvg) {
+              return (
+                <InlineSvgFigure key={key} article={article} safeSvg={safeSvg} />
+              );
+            }
+          }
           const html = highlightCode(block.text, block.lang);
           return (
             <MarkdownCodeBlock
