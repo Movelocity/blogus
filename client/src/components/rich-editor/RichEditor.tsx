@@ -157,6 +157,7 @@ export function RichEditor({
             chromeHidden={chromeHidden}
             toolbarHeightRoot={pageRootRef}
             onInsertLinkCard={handleLinkCard}
+            embedded={embedded}
           />
           <div
             ref={scrollRef}

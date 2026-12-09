@@ -73,10 +73,13 @@ export function Toolbar({
   chromeHidden = false,
   toolbarHeightRoot,
   onInsertLinkCard,
+  embedded = false,
 }: {
   chromeHidden?: boolean;
   toolbarHeightRoot?: React.RefObject<HTMLElement | null>;
   onInsertLinkCard: () => void;
+  /** 嵌入工作台时留在文档流内，不按视口全宽固定，避免遮挡左侧目录树 */
+  embedded?: boolean;
 }) {
   const [editor] = useLexicalComposerContext();
   const { notify, addAsset } = useRichEditorContext();
@@ -150,11 +153,19 @@ export function Toolbar({
   return (
     <div
       ref={rootRef}
-      className="fixed inset-x-0 top-0 z-40 border-b border-border bg-background"
-      style={{
-        ...chromeMotionStyle,
-        transform: chromeHidden ? "translateY(0)" : `translateY(${EDITOR_HEADER_HEIGHT})`,
-      }}
+      className={
+        embedded
+          ? "sticky top-0 z-20 shrink-0 border-b border-border bg-background"
+          : "fixed inset-x-0 top-0 z-40 border-b border-border bg-background"
+      }
+      style={
+        embedded
+          ? undefined
+          : {
+              ...chromeMotionStyle,
+              transform: chromeHidden ? "translateY(0)" : `translateY(${EDITOR_HEADER_HEIGHT})`,
+            }
+      }
     >
       <div className="mx-auto flex max-w-[1180px] flex-wrap items-center gap-0.5 px-6 py-1.5">
       <ToolbarButton active={formats.has("bold")} title="加粗" onClick={() => toggleFormat("bold")}>
