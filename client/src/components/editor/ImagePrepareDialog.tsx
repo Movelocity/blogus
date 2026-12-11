@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { SpinnerIcon } from "@phosphor-icons/react";
+import { DialogOverlay } from "../shared/DialogOverlay";
 import {
   canvasSupportsMime,
   coverCropRect,
@@ -253,22 +254,16 @@ export function ImagePrepareDialog({
   const typeLabel = file.type || "未知类型";
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/10 p-3 sm:items-center sm:p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !uploading) onClose();
-      }}
-      onTouchStart={(e) => {
-        if (e.target === e.currentTarget && !uploading) onClose();
-      }}
-      role="presentation"
+    <DialogOverlay
+      closeDisabled={uploading}
+      backdropClassName="bg-black/35 backdrop-blur-[1px]"
+      onClose={onClose}
     >
       <div
-        className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-border bg-background p-4 shadow-lg"
+        className="max-h-[var(--dialog-max-h,calc(100dvh-2rem))] w-full max-w-md overflow-y-auto rounded-2xl border border-border bg-background p-4 shadow-xl"
         role="dialog"
         aria-modal="true"
         aria-label={cropAspect ? "处理封面" : "处理图片"}
-        onMouseDown={(e) => e.stopPropagation()}
       >
         {loadError ? (
           <p className="text-sm text-destructive">{loadError}</p>
@@ -438,6 +433,6 @@ export function ImagePrepareDialog({
           </>
         )}
       </div>
-    </div>
+    </DialogOverlay>
   );
 }

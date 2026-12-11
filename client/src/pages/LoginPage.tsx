@@ -1,6 +1,6 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { ArrowRight } from "@phosphor-icons/react";
+import { ArrowRight, Eye, EyeSlash } from "@phosphor-icons/react";
 import { getSystemStatus, login, register } from "../lib/api";
 
 export function LoginPage() {
@@ -9,17 +9,28 @@ export function LoginPage() {
   const redirectTo = searchParams.get("redirect") || "/admin";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [checkingStatus, setCheckingStatus] = useState(true);
   const [initialized, setInitialized] = useState(true);
 
+  const nicknameRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
+    let active = true;
     getSystemStatus()
-      .then(({ initialized }) => setInitialized(initialized))
-      .catch(() => setInitialized(true))
-      .finally(() => setCheckingStatus(false));
+      .then(({ initialized: init }) => {
+        if (active) setInitialized(init);
+      })
+      .catch(() => {
+        if (active) setInitialized(true);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const isRegister = !initialized;
@@ -43,30 +54,8 @@ export function LoginPage() {
     }
   }
 
-  if (checkingStatus) {
-    // 骨架屏：形状与最终布局一致，不用动画以兼容 prefers-reduced-motion
-    return (
-      <section aria-busy="true" className="grid border border-foreground/10 lg:min-h-[72vh] lg:grid-cols-2">
-        <div className="flex flex-col justify-between gap-10 bg-muted/60 p-8 lg:p-16">
-          <div className="h-3 w-20 bg-foreground/10" />
-          <div className="grid gap-4">
-            <div className="h-12 w-3/4 bg-foreground/10" />
-            <div className="h-12 w-1/2 bg-foreground/10" />
-          </div>
-          <div className="hidden h-3 w-48 bg-foreground/10 lg:block" />
-        </div>
-        <div className="flex flex-col justify-center gap-6 p-8 lg:p-16">
-          <div className="h-8 w-24 bg-foreground/10" />
-          <div className="h-11 w-full bg-foreground/10" />
-          <div className="h-11 w-full bg-foreground/10" />
-          <div className="h-12 w-32 rounded-full bg-foreground/10" />
-        </div>
-      </section>
-    );
-  }
-
   return (
-    <section className="grid fade-in border border-foreground/10 lg:min-h-[72vh] lg:grid-cols-2">
+    <section className="grid border border-foreground/10 lg:min-h-[72vh] lg:grid-cols-2">
       {/* 左侧品牌面板：延续 Landing 的大字排版与 accent 铺色 */}
       <div className="flex flex-col justify-between gap-10 bg-accent p-8 text-accent-foreground lg:p-16">
         <span className="font-mono text-xs tracking-widest uppercase">
@@ -80,7 +69,7 @@ export function LoginPage() {
         </p>
       </div>
 
-      {/* 右侧表单列：无卡片盒子，下划线输入，形状规则为按钮胶囊、其余直角 */}
+      {/* 右侧表单列：保持原排版，优化移动端触控热区、显式 label 与输入法直弹 */}
       <div className="flex flex-col justify-center p-8 lg:p-16">
         <form className="grid gap-7" onSubmit={handleSubmit}>
           <h2 className="m-0 font-display text-2xl font-bold tracking-tight text-foreground">
@@ -92,47 +81,116 @@ export function LoginPage() {
             </p>
           ) : null}
           {isRegister ? (
-            <label className="grid gap-2">
-              <span className="font-mono text-xs text-muted-foreground">昵称（可选）</span>
+            <div
+              className="grid gap-2"
+              onClick={(e) => {
+                if (e.target !== nicknameRef.current) nicknameRef.current?.focus();
+              }}
+            >
+              <label htmlFor="login-nickname" className="font-mono text-xs text-muted-foreground">
+                昵称（可选）
+              </label>
               <input
+                ref={nicknameRef}
+                id="login-nickname"
                 autoComplete="nickname"
-                className="border-b border-foreground/20 bg-transparent py-3 text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-accent"
+                enterKeyHint="next"
+                className="w-full appearance-none rounded-none border-b border-foreground/20 bg-transparent py-3 text-base text-foreground outline-none transition-colors touch-manipulation placeholder:text-muted-foreground focus:border-accent"
                 name="nickname"
                 placeholder="你的昵称"
                 type="text"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    emailRef.current?.focus();
+                  }
+                }}
               />
-            </label>
+            </div>
           ) : null}
-          <label className="grid gap-2">
-            <span className="font-mono text-xs text-muted-foreground">邮箱</span>
+          <div
+            className="grid gap-2"
+            onClick={(e) => {
+              if (e.target !== emailRef.current) emailRef.current?.focus();
+            }}
+          >
+            <label htmlFor="login-email" className="font-mono text-xs text-muted-foreground">
+              邮箱
+            </label>
             <input
+              ref={emailRef}
+              id="login-email"
               autoComplete="email"
-              className="border-b border-foreground/20 bg-transparent py-3 text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-accent"
+              inputMode="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="next"
+              className="w-full appearance-none rounded-none border-b border-foreground/20 bg-transparent py-3 text-base text-foreground outline-none transition-colors touch-manipulation placeholder:text-muted-foreground focus:border-accent"
               name="email"
               placeholder="you@example.com"
               required
               type="email"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !password) {
+                  event.preventDefault();
+                  passwordRef.current?.focus();
+                }
+              }}
             />
-          </label>
-          <label className="grid gap-2">
-            <span className="font-mono text-xs text-muted-foreground">密码</span>
-            <input
-              autoComplete={isRegister ? "new-password" : "current-password"}
-              className="border-b border-foreground/20 bg-transparent py-3 text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-accent"
-              name="password"
-              placeholder={isRegister ? "至少 8 位" : "输入密码"}
-              required
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-          </label>
+          </div>
+          <div
+            className="grid gap-2"
+            onClick={(e) => {
+              if (
+                e.target !== passwordRef.current &&
+                !(e.target instanceof Element && e.target.closest("button"))
+              ) {
+                passwordRef.current?.focus();
+              }
+            }}
+          >
+            <label htmlFor="login-password" className="font-mono text-xs text-muted-foreground">
+              密码
+            </label>
+            <div className="relative">
+              <input
+                ref={passwordRef}
+                id="login-password"
+                autoComplete={isRegister ? "new-password" : "current-password"}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="go"
+                className="w-full appearance-none rounded-none border-b border-foreground/20 bg-transparent py-3 pr-9 text-base text-foreground outline-none transition-colors touch-manipulation placeholder:text-muted-foreground focus:border-accent"
+                name="password"
+                placeholder={isRegister ? "至少 8 位" : "输入密码"}
+                required
+                type={showPassword ? "text" : "password"}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+              {password.length > 0 ? (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-0 top-1/2 -translate-y-1/2 p-2 text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  {showPassword ? <EyeSlash size={16} /> : <Eye size={16} />}
+                </button>
+              ) : null}
+            </div>
+          </div>
           <button
-            className="mt-1 inline-flex items-center gap-2 self-start rounded-full bg-primary px-8 py-3.5 text-sm font-bold text-primary-foreground transition hover:bg-primary/90 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+            className="mt-1 inline-flex items-center gap-2 self-start rounded-full bg-primary px-8 py-3.5 text-sm font-bold text-primary-foreground transition touch-manipulation hover:bg-primary/90 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
             disabled={loading}
             type="submit"
           >

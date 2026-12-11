@@ -11,6 +11,7 @@ import {
 } from "@phosphor-icons/react";
 import type { Space, SpaceVisibility } from "@blogus/shared";
 import { deleteSpace, updateSpace, uploadSpaceAsset } from "../../lib/spaces-api";
+import { DialogOverlay } from "../shared/DialogOverlay";
 
 export function normalizeSpaceSlugPreview(input: string): string {
   return input
@@ -184,16 +185,16 @@ export function SpaceSettingsDialog({
   const hasCover = Boolean(coverImageUrl.trim());
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-xs sm:items-center sm:p-4"
-      onClick={() => !busy && onClose()}
+    <DialogOverlay
+      closeDisabled={busy}
+      backdropClassName="bg-black/50 backdrop-blur-xs"
+      onClose={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="space-settings-title"
-        className="flex max-h-[90dvh] w-full max-w-md flex-col rounded-t-2xl border border-border bg-background shadow-2xl sm:rounded-2xl"
-        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[var(--dialog-max-h,calc(100dvh-2rem))] w-full max-w-md flex-col rounded-2xl border border-border bg-background shadow-2xl"
       >
         <div className="flex shrink-0 items-center justify-between px-6 pt-5 pb-3">
           <h2 id="space-settings-title" className="m-0 text-lg font-semibold text-foreground">
@@ -212,7 +213,7 @@ export function SpaceSettingsDialog({
 
         <form
           onSubmit={(e) => void handleSubmit(e)}
-          className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pt-1 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-6"
+          className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pt-1 pb-6"
         >
           {/* 图标 + 名称 */}
           <div className="space-y-1.5">
@@ -262,7 +263,7 @@ export function SpaceSettingsDialog({
                         onChange={(e) => setIcon(e.target.value)}
                         maxLength={64}
                         placeholder="输入 Emoji"
-                        className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 text-sm text-foreground outline-none focus:border-accent"
+                        className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 text-base text-foreground outline-none focus:border-accent sm:text-sm"
                       />
                       {icon.trim() && (
                         <button
@@ -288,7 +289,7 @@ export function SpaceSettingsDialog({
                 onChange={(e) => setName(e.target.value)}
                 maxLength={160}
                 placeholder="空间名称"
-                className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none transition focus:border-accent"
+                className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-base text-foreground outline-none transition focus:border-accent sm:text-sm"
               />
             </div>
           </div>
@@ -302,7 +303,7 @@ export function SpaceSettingsDialog({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="选填"
-              className="w-full resize-none rounded-lg border border-border bg-background px-3 py-2.5 text-sm leading-relaxed text-foreground outline-none transition focus:border-accent"
+              className="w-full resize-none rounded-lg border border-border bg-background px-3 py-2.5 text-base leading-relaxed text-foreground outline-none transition focus:border-accent sm:text-sm"
             />
           </label>
 
@@ -423,7 +424,7 @@ export function SpaceSettingsDialog({
                         value={slug}
                         onChange={(e) => setSlug(e.target.value)}
                         maxLength={120}
-                        className="h-full min-w-0 flex-1 bg-transparent px-2.5 font-mono text-sm text-foreground outline-none disabled:cursor-not-allowed"
+                        className="h-full min-w-0 flex-1 bg-transparent px-2.5 font-mono text-base text-foreground outline-none disabled:cursor-not-allowed sm:text-sm"
                       />
                     </div>
                   </div>
@@ -447,7 +448,7 @@ export function SpaceSettingsDialog({
                     step={1}
                     value={sortOrder}
                     onChange={(e) => setSortOrder(e.target.value)}
-                    className="h-10 w-28 rounded-lg border border-border bg-background px-3 text-right font-mono text-sm text-foreground outline-none transition focus:border-accent"
+                    className="h-10 w-28 rounded-lg border border-border bg-background px-3 text-right font-mono text-base text-foreground outline-none transition focus:border-accent sm:text-sm"
                   />
                 </div>
 
@@ -513,6 +514,6 @@ export function SpaceSettingsDialog({
           </div>
         </form>
       </div>
-    </div>
+    </DialogOverlay>
   );
 }
