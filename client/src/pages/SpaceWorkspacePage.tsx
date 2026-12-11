@@ -63,6 +63,7 @@ import { createEmptyEditorState } from "../features/rich-editor/storage";
 import { lexicalStateToMarkdown, markdownToLexicalState } from "../features/rich-editor/lexicalMarkdown";
 import { insertLinkCardAtCursor } from "../components/rich-editor/insertBlocks";
 import { LinkCardDialog } from "../components/rich-editor/LinkCardDialog";
+import { DialogOverlay } from "../components/shared/DialogOverlay";
 import { AssetPreview } from "../components/spaces/AssetPreview";
 import { SpaceSettingsDialog } from "../components/spaces/SpaceSettingsDialog";
 import type { SaveStatus } from "../components/rich-editor/context";
@@ -1405,7 +1406,7 @@ export function SpaceWorkspacePage() {
             </div>
           ) : (
             /* 空间根或文件夹视图 */
-            <div className="mx-auto max-w-4xl px-6 py-8 md:px-10">
+            <div className="mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-8 md:px-10">
               {!node && space?.coverImageUrl && (
                 <div
                   className="mb-6 h-36 w-full rounded-2xl border border-border bg-cover bg-center sm:h-44"
@@ -1413,8 +1414,8 @@ export function SpaceWorkspacePage() {
                 />
               )}
 
-              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border/70 pb-6">
-                <div className="min-w-0 flex-1">
+              <div className="flex flex-col gap-4 border-b border-border/70 pb-6 sm:flex-row sm:items-end sm:justify-between">
+                <div className="min-w-0 sm:flex-1">
                   {!node && space && (
                     <div className="mb-2.5 flex flex-wrap items-center gap-2">
                       <span
@@ -1438,17 +1439,17 @@ export function SpaceWorkspacePage() {
                     </div>
                   )}
 
-                  <h1 className="m-0 flex items-center gap-2.5 text-3xl font-semibold text-foreground">
-                    {!node && space?.icon && <span className="text-3xl leading-none">{space.icon}</span>}
-                    <span className="truncate">{node ? node.title : space?.name}</span>
+                  <h1 className="m-0 flex items-center gap-2.5 text-2xl font-semibold text-foreground sm:text-3xl">
+                    {!node && space?.icon && <span className="shrink-0 text-2xl leading-none sm:text-3xl">{space.icon}</span>}
+                    <span className="break-words">{node ? node.title : space?.name}</span>
                   </h1>
-                  <p className="m-0 mt-2 text-sm leading-relaxed text-muted-foreground">
+                  <p className="m-0 mt-2 break-all text-sm leading-relaxed text-muted-foreground">
                     {node ? `目录路径：${currentPath}` : space?.description || "选择左侧目录浏览文档，或创建新内容。"}
                   </p>
                 </div>
 
                 {canEdit && (
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
                     <button
                       type="button"
                       onClick={() =>
@@ -1521,18 +1522,17 @@ export function SpaceWorkspacePage() {
         </main>
       </div>
 
-      {/* 新建类型选择 / 输入弹窗（移动端底部弹出，桌面端居中） */}
+      {/* 新建类型选择 / 输入弹窗（可视区偏上悬浮卡片，跟随软键盘自动退让） */}
       {createDialog && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
-          onClick={() => !createDialog.submitting && setCreateDialog(null)}
+        <DialogOverlay
+          closeDisabled={createDialog.submitting}
+          onClose={() => setCreateDialog(null)}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-label="新建内容"
-            className="w-full max-w-md rounded-t-2xl border border-border bg-background p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:pb-5"
-            onClick={(e) => e.stopPropagation()}
+            className="max-h-[var(--dialog-max-h,calc(100dvh-2rem))] w-full max-w-md overflow-y-auto rounded-2xl border border-border bg-background p-5 shadow-2xl"
           >
             <div className="mb-4 flex items-center justify-between gap-2">
               <div className="min-w-0">
@@ -1616,7 +1616,7 @@ export function SpaceWorkspacePage() {
                     setCreateDialog((prev) => (prev ? { ...prev, title: e.target.value } : null))
                   }
                   placeholder={createDialog.step === "doc" ? "请输入文档标题..." : "请输入文件夹名称..."}
-                  className="h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm text-foreground outline-none focus:border-accent"
+                  className="h-11 w-full rounded-xl border border-border bg-background px-3.5 text-base text-foreground outline-none focus:border-accent sm:text-sm"
                 />
                 <div className="flex items-center justify-between gap-2">
                   <button
@@ -1640,23 +1640,22 @@ export function SpaceWorkspacePage() {
               </form>
             )}
           </div>
-        </div>
+        </DialogOverlay>
       )}
 
-      {/* 节点更多操作 / 重命名 / 跨空间迁移弹窗（适配移动端触控） */}
+      {/* 节点更多操作 / 重命名 / 跨空间迁移弹窗（可视区偏上悬浮卡片，跟随软键盘自适应） */}
       {actionDialog && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-[1px] sm:items-center sm:p-4"
-          onClick={() => !actionDialog.submitting && setActionDialog(null)}
+        <DialogOverlay
+          closeDisabled={actionDialog.submitting}
+          onClose={() => setActionDialog(null)}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-label="节点操作"
-            className={`w-full rounded-t-2xl border border-border bg-background p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:pb-5 ${
+            className={`max-h-[var(--dialog-max-h,calc(100dvh-2rem))] w-full overflow-y-auto rounded-2xl border border-border bg-background p-5 shadow-2xl ${
               actionDialog.mode === "move" || actionDialog.mode === "relocate" ? "max-w-md" : "max-w-sm"
             }`}
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-4 flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
@@ -1762,7 +1761,7 @@ export function SpaceWorkspacePage() {
                     value={relocateFilter}
                     onChange={(e) => setRelocateFilter(e.target.value)}
                     placeholder="搜索目标目录或父文档..."
-                    className="h-9 w-full rounded-xl border border-border bg-background pl-8 pr-8 text-xs text-foreground outline-none focus:border-accent"
+                    className="h-10 w-full rounded-xl border border-border bg-background pl-8 pr-8 text-base text-foreground outline-none focus:border-accent sm:h-9 sm:text-xs"
                   />
                   {relocateFilter && (
                     <button
@@ -2008,7 +2007,7 @@ export function SpaceWorkspacePage() {
                     setActionDialog((prev) => (prev ? { ...prev, renameValue: e.target.value } : null))
                   }
                   placeholder="请输入新名称..."
-                  className="h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm text-foreground outline-none focus:border-accent"
+                  className="h-11 w-full rounded-xl border border-border bg-background px-3.5 text-base text-foreground outline-none focus:border-accent sm:text-sm"
                 />
                 <div className="flex items-center justify-end gap-2">
                   <button
@@ -2030,7 +2029,7 @@ export function SpaceWorkspacePage() {
               </form>
             )}
           </div>
-        </div>
+        </DialogOverlay>
       )}
 
       <SpaceSettingsDialog
