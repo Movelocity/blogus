@@ -15,6 +15,7 @@ import {
   syncDocumentNodeLinks,
   syncLinksAfterSubtreeMove
 } from "./node-links.js";
+import { generateBase36Slug } from "../lib/base36-slug.js";
 
 export type SpaceNodesDatabase = PostgresJsDatabase<typeof schema>;
 
@@ -335,6 +336,36 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
     return `${baseName}-${suffix}`;
   }
 
+  private async allocateRandomSiblingName(
+    spaceId: string,
+    parentId: string | null
+  ): Promise<string> {
+    const siblings = await this.db
+      .select({ name: spaceNodes.name })
+      .from(spaceNodes)
+      .where(
+        and(
+          eq(spaceNodes.spaceId, spaceId),
+          parentId === null ? isNull(spaceNodes.parentId) : eq(spaceNodes.parentId, parentId)
+        )
+      );
+
+    const used = new Set(siblings.map((s) => s.name));
+    for (let attempt = 0; attempt < 32; attempt += 1) {
+      const candidate = generateBase36Slug();
+      if (!used.has(candidate)) {
+        return candidate;
+      }
+    }
+
+    const fallback = generateBase36Slug();
+    let suffix = 2;
+    while (used.has(`${fallback}-${suffix}`)) {
+      suffix += 1;
+    }
+    return `${fallback}-${suffix}`;
+  }
+
   async createNode(input: CreateNodeInput, userId?: string): Promise<SpaceNode> {
     const parentId = input.parentId ?? null;
     if (parentId) {
@@ -352,11 +383,10 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
       throw Object.assign(new Error("Invalid node name"), { statusCode: 400 });
     }
 
-    const baseName = explicitName || normalizeNodeName(input.title) || (input.kind === "folder" ? "folder" : "doc");
     const finalName =
       input.name !== undefined
-        ? await this.assertSiblingNameAvailable(input.spaceId, parentId, baseName)
-        : await this.ensureUniqueSiblingName(input.spaceId, parentId, baseName);
+        ? await this.assertSiblingNameAvailable(input.spaceId, parentId, explicitName)
+        : await this.allocateRandomSiblingName(input.spaceId, parentId);
 
     const position = input.position ?? (await this.getNextPosition(input.spaceId, parentId));
 

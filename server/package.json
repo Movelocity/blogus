@@ -10,6 +10,7 @@
     "test": "tsx --test src/**/*.test.ts",
     "reset-password": "tsx --env-file=../.env src/scripts/reset-password.ts",
     "migrate-spaces": "tsx --env-file=../.env src/scripts/migrate-posts-to-spaces.ts",
+    "migrate-node-slugs": "tsx --env-file=../.env src/scripts/migrate-node-names-to-base36.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
