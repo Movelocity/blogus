@@ -15,9 +15,16 @@ export const serveClientPlugin = fp(async (app) => {
 
   const indexHtml = await readFile(resolve(clientDist, "index.html"), "utf8");
 
+  const sendSpaHtml = (url: string, reply: { type: (t: string) => { send: (body: string) => unknown } }) => {
+    const html = injectAiApiHintIntoHtml(indexHtml, url);
+    return reply.type("text/html; charset=utf-8").send(html);
+  };
+
+  app.get("/", async (request, reply) => sendSpaHtml(request.url, reply));
+  app.get("/index.html", async (request, reply) => sendSpaHtml(request.url, reply));
+
   await app.register(fastifyStatic, {
     root: clientDist,
-    index: false,
     decorateReply: false
   });
 
@@ -28,7 +35,6 @@ export const serveClientPlugin = fp(async (app) => {
         message: "API route not found"
       });
     }
-    const html = injectAiApiHintIntoHtml(indexHtml, request.url);
-    return reply.type("text/html; charset=utf-8").send(html);
+    return sendSpaHtml(request.url, reply);
   });
 });
