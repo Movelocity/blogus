@@ -146,6 +146,12 @@ export function createFsRoutes(
       return currentParentId;
     }
 
+    async function getNodeVirtualPath(space: Space, nodeId: string): Promise<string> {
+      const allNodes = await repos.nodes.listNodesBySpace(space.id);
+      const pathMap = buildNodePathMap(space.slug, allNodes);
+      return pathMap.get(nodeId) ?? `/${space.slug}`;
+    }
+
     // GET /api/fs/ls?path=/...
     app.get<{ Querystring: unknown }>("/ls", { preHandler: app.authenticate }, async (request, reply) => {
       const query = fsPathQuerySchema.parse(request.query);
@@ -474,7 +480,36 @@ export function createFsRoutes(
     // POST /api/fs/mkdir
     app.post<{ Body: unknown }>("/mkdir", { preHandler: app.authenticate }, async (request, reply) => {
       const input = fsMkdirBodySchema.parse(request.body);
-      const segments = splitFsPath(input.path);
+
+      if (input.parentPath) {
+        const parentSegs = splitFsPath(input.parentPath);
+        if (parentSegs.length < 1) {
+          return sendApiError(reply, 400, "invalid_path", "Specify /<space> or /<space>/<parent-path>");
+        }
+        const [spaceSlug, ...parentSegments] = parentSegs;
+        const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+        if (!space) {
+          return sendApiError(reply, 404, "space_not_found", `Space not found: ${spaceSlug}`);
+        }
+        if (!canWriteSpace(space, request.currentUser)) {
+          return sendApiError(reply, 403, "forbidden", "You do not have permission to write to this space");
+        }
+        const parentId = await ensureParentPath(space, parentSegments, request.currentUser!.id, Boolean(input.parents));
+        const node = await repos.nodes.createNode(
+          {
+            spaceId: space.id,
+            parentId,
+            kind: "folder",
+            title: input.title ?? "新建文件夹"
+          },
+          request.currentUser!.id
+        );
+        const createdPath = await getNodeVirtualPath(space, node.id);
+        reply.code(201);
+        return { path: createdPath, node, created: true };
+      }
+
+      const segments = splitFsPath(input.path!);
       if (segments.length < 2) {
         return sendApiError(reply, 400, "invalid_path", "Specify /<space>/<folder-path>");
       }
@@ -520,9 +555,10 @@ export function createFsRoutes(
         request.currentUser!.id
       );
 
+      const createdPath = await getNodeVirtualPath(space, node.id);
       reply.code(201);
       return {
-        path: `/${space.slug}/${[...parentSegments, node.name].join("/")}`,
+        path: createdPath,
         node,
         created: true
       };
@@ -531,7 +567,49 @@ export function createFsRoutes(
     // PUT /api/fs/write
     app.put<{ Body: unknown }>("/write", { preHandler: app.authenticate }, async (request, reply) => {
       const input = fsWriteBodySchema.parse(request.body);
-      const segments = splitFsPath(input.path);
+
+      if (input.parentPath) {
+        const parentSegs = splitFsPath(input.parentPath);
+        if (parentSegs.length < 1) {
+          return sendApiError(reply, 400, "invalid_path", "Specify /<space> or /<space>/<parent-path>");
+        }
+        const [spaceSlug, ...parentSegments] = parentSegs;
+        const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+        if (!space) {
+          return sendApiError(reply, 404, "space_not_found", `Space not found: ${spaceSlug}`);
+        }
+        if (!canWriteSpace(space, request.currentUser)) {
+          return sendApiError(reply, 403, "forbidden", "You do not have permission to write to this space");
+        }
+        const parentId = await ensureParentPath(space, parentSegments, request.currentUser!.id, Boolean(input.parents));
+        const node = await repos.nodes.createNode(
+          {
+            spaceId: space.id,
+            parentId,
+            kind: "doc",
+            title: input.title ?? "未命名文档",
+            content: input.content,
+            contentFormat: input.contentFormat ?? "markdown",
+            richContent: input.richContent,
+            richSchemaVersion: input.richSchemaVersion,
+            excerpt: input.excerpt,
+            coverImageUrl: input.coverImageUrl,
+            tags: input.tags
+          },
+          request.currentUser!.id
+        );
+        const createdPath = await getNodeVirtualPath(space, node.id);
+        const document = node.docId ? await repos.documents.getDocumentById(node.docId) : null;
+        reply.code(201);
+        return {
+          path: createdPath,
+          node,
+          document,
+          created: true
+        };
+      }
+
+      const segments = splitFsPath(input.path!);
       if (segments.length < 2) {
         return sendApiError(reply, 400, "invalid_path", "Specify /<space>/<doc-path>");
       }
@@ -595,25 +673,88 @@ export function createFsRoutes(
         request.currentUser!.id
       );
 
+      const createdPath = await getNodeVirtualPath(space, node.id);
       const document = node.docId ? await repos.documents.getDocumentById(node.docId) : null;
       reply.code(201);
       return {
-        path: `/${space.slug}/${[...parentSegments, node.name].join("/")}`,
+        path: createdPath,
         node,
         document,
         created: true
       };
     });
 
-    // POST /api/fs/put?path=/<space>/...&parents=true
-    app.post<{ Querystring: { path?: string; parents?: string; title?: string } }>(
+    // POST /api/fs/put?path=/<space>/...&parents=true (or ?parentPath=/<space>/...)
+    app.post<{ Querystring: { path?: string; parentPath?: string; parents?: string; title?: string } }>(
       "/put",
       { preHandler: app.authenticate },
       async (request, reply) => {
-        if (!request.query.path) {
-          return sendApiError(reply, 400, "missing_path", "Query parameter path is required");
+        if (!request.query.path && !request.query.parentPath) {
+          return sendApiError(reply, 400, "missing_path", "Query parameter path or parentPath is required");
         }
-        const segments = splitFsPath(request.query.path);
+
+        if (request.query.parentPath) {
+          const parentSegs = splitFsPath(request.query.parentPath);
+          if (parentSegs.length < 1) {
+            return sendApiError(reply, 400, "invalid_path", "Specify /<space> or /<space>/<parent-path>");
+          }
+          const [spaceSlug, ...parentSegments] = parentSegs;
+          const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+          if (!space) {
+            return sendApiError(reply, 404, "space_not_found", `Space not found: ${spaceSlug}`);
+          }
+          if (!canWriteSpace(space, request.currentUser)) {
+            return sendApiError(reply, 403, "forbidden", "You do not have permission to upload to this space");
+          }
+
+          const file = await request.file();
+          if (!file) {
+            return sendApiError(reply, 400, "missing_file", "Missing multipart file field");
+          }
+
+          const parentId = await ensureParentPath(
+            space,
+            parentSegments,
+            request.currentUser!.id,
+            request.query.parents === "true"
+          );
+
+          const stored = await app.storage.putFile({
+            filename: file.filename || "asset",
+            contentType: file.mimetype,
+            stream: file.file,
+            prefix: "spaces"
+          });
+
+          const asset = await repos.assets.createAsset({
+            spaceId: space.id,
+            storageDriver: stored.driver,
+            bucket: stored.bucket,
+            objectKey: stored.key,
+            filename: file.filename || "asset",
+            mimeType: file.mimetype || "application/octet-stream",
+            sizeBytes: stored.sizeBytes,
+            sha256: stored.sha256,
+            createdBy: request.currentUser!.id
+          });
+
+          const node = await repos.nodes.createNode(
+            {
+              spaceId: space.id,
+              parentId,
+              kind: "asset",
+              title: request.query.title?.trim() || file.filename || "asset",
+              assetId: asset.id
+            },
+            request.currentUser!.id
+          );
+
+          const createdPath = await getNodeVirtualPath(space, node.id);
+          reply.code(201);
+          return { path: createdPath, node, asset };
+        }
+
+        const segments = splitFsPath(request.query.path!);
         if (segments.length < 2) {
           return sendApiError(reply, 400, "invalid_path", "Specify /<space>/<file-path>");
         }
@@ -681,9 +822,10 @@ export function createFsRoutes(
           request.currentUser!.id
         );
 
+        const createdPath = await getNodeVirtualPath(space, node.id);
         reply.code(201);
         return {
-          path: `/${space.slug}/${[...parentSegments, node.name].join("/")}`,
+          path: createdPath,
           node,
           asset
         };

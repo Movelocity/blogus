@@ -283,32 +283,48 @@ export function registerFsCommands(program: Command) {
 
   program
     .command("mkdir")
-    .description("Create a folder node in a space")
-    .argument("<path>", "Target folder path (e.g. /eng/backend/api)")
+    .description("Create a folder node in a space (use --in <parentPath> to auto-generate a 6-char base36 slug)")
+    .argument("[path]", "Target folder path (e.g. /eng/backend/api)")
+    .option("--in <parentPath>", "Parent directory path; server generates a 6-char base36 folder name")
     .option("-t, --title <title>", "Display title")
     .option("-p, --parents", "Create missing parent folders automatically")
     .option("--json", "Output raw JSON")
-    .action(async (rawPath: string, options: { title?: string; parents?: boolean; json?: boolean }) => {
-      const path = normalizeWritePath(rawPath);
-      const result = await apiRequest<{ path: string; node: SpaceNode; created: boolean }>("/api/fs/mkdir", {
-        method: "POST",
-        body: JSON.stringify({
-          path,
-          title: options.title,
-          parents: Boolean(options.parents)
-        })
-      });
-      if (options.json) {
-        console.log(JSON.stringify(result, null, 2));
-        return;
+    .action(
+      async (
+        rawPath: string | undefined,
+        options: { in?: string; title?: string; parents?: boolean; json?: boolean }
+      ) => {
+        if (!rawPath && !options.in) {
+          throw new Error("Specify <path> or --in <parentPath>");
+        }
+        const body = options.in
+          ? {
+              parentPath: normalizeWritePath(options.in),
+              title: options.title,
+              parents: Boolean(options.parents)
+            }
+          : {
+              path: normalizeWritePath(rawPath!),
+              title: options.title,
+              parents: Boolean(options.parents)
+            };
+        const result = await apiRequest<{ path: string; node: SpaceNode; created: boolean }>("/api/fs/mkdir", {
+          method: "POST",
+          body: JSON.stringify(body)
+        });
+        if (options.json) {
+          console.log(JSON.stringify(result, null, 2));
+          return;
+        }
+        console.log(result.path);
       }
-      console.log(result.path);
-    });
+    );
 
   program
     .command("write")
-    .description("Create or overwrite a document from a file or stdin")
-    .argument("<path>", "Target document path (e.g. /eng/dev/api-spec)")
+    .description("Create or overwrite a document from a file or stdin (use --in <parentPath> for auto base36 slug)")
+    .argument("[path]", "Target document path (e.g. /eng/k4m9p2)")
+    .option("--in <parentPath>", "Parent directory path; server generates a 6-char base36 document slug")
     .option("-f, --file <localFile>", "Read Markdown content from local file")
     .option("-t, --title <title>", "Document display title")
     .option("-e, --excerpt <excerpt>", "Document excerpt")
@@ -318,8 +334,9 @@ export function registerFsCommands(program: Command) {
     .option("--json", "Output raw JSON")
     .action(
       async (
-        rawPath: string,
+        rawPath: string | undefined,
         options: {
+          in?: string;
           file?: string;
           title?: string;
           excerpt?: string;
@@ -329,8 +346,21 @@ export function registerFsCommands(program: Command) {
           json?: boolean;
         }
       ) => {
-        const path = normalizeWritePath(rawPath);
+        if (!rawPath && !options.in) {
+          throw new Error("Specify <path> or --in <parentPath>");
+        }
         const content = options.file ? await readFile(options.file, "utf8") : await readStdin();
+        const body = {
+          ...(options.in
+            ? { parentPath: normalizeWritePath(options.in) }
+            : { path: normalizeWritePath(rawPath!) }),
+          title: options.title,
+          content,
+          excerpt: options.excerpt,
+          coverImageUrl: options.cover,
+          tags: options.tags ? parseTags(options.tags) : undefined,
+          parents: Boolean(options.parents)
+        };
 
         const result = await apiRequest<{
           path: string;
@@ -339,15 +369,7 @@ export function registerFsCommands(program: Command) {
           created: boolean;
         }>("/api/fs/write", {
           method: "PUT",
-          body: JSON.stringify({
-            path,
-            title: options.title,
-            content,
-            excerpt: options.excerpt,
-            coverImageUrl: options.cover,
-            tags: options.tags ? parseTags(options.tags) : undefined,
-            parents: Boolean(options.parents)
-          })
+          body: JSON.stringify(body)
         });
 
         if (options.json) {
@@ -360,19 +382,22 @@ export function registerFsCommands(program: Command) {
 
   program
     .command("put")
-    .description("Upload a local image or file to a space path")
+    .description("Upload a local image or file to a space path (use --in <parentPath> for auto base36 slug)")
     .argument("<localFile>", "Local file path")
-    .argument("<remotePath>", "Destination virtual path (e.g. /eng/assets/arch.png)")
+    .argument("[remotePath]", "Destination virtual path (e.g. /eng/assets/arch.png)")
+    .option("--in <parentPath>", "Parent directory path; server generates a 6-char base36 asset slug")
     .option("-t, --title <title>", "Display title")
     .option("-p, --parents", "Create missing parent folders automatically")
     .option("--json", "Output raw JSON")
     .action(
       async (
         localFile: string,
-        rawRemotePath: string,
-        options: { title?: string; parents?: boolean; json?: boolean }
+        rawRemotePath: string | undefined,
+        options: { in?: string; title?: string; parents?: boolean; json?: boolean }
       ) => {
-        const remotePath = normalizeWritePath(rawRemotePath);
+        if (!rawRemotePath && !options.in) {
+          throw new Error("Specify <remotePath> or --in <parentPath>");
+        }
         const buffer = await readFile(localFile);
         const filename = basename(localFile);
         const mimeType = guessMimeType(localFile);
@@ -380,7 +405,11 @@ export function registerFsCommands(program: Command) {
         const form = new FormData();
         form.append("file", new Blob([new Uint8Array(buffer)], { type: mimeType }), filename);
 
-        const qs = new URLSearchParams({ path: remotePath });
+        const qs = new URLSearchParams(
+          options.in
+            ? { parentPath: normalizeWritePath(options.in) }
+            : { path: normalizeWritePath(rawRemotePath!) }
+        );
         if (options.parents) qs.set("parents", "true");
         if (options.title) qs.set("title", options.title);
 

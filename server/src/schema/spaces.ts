@@ -82,24 +82,34 @@ export const fsPathQuerySchema = z.object({
   depth: z.coerce.number().int().min(1).max(20).optional()
 });
 
-export const fsMkdirBodySchema = z.object({
-  path: z.string().min(1),
-  title: z.string().trim().min(1).max(240).optional(),
-  parents: z.boolean().optional()
-});
+export const fsMkdirBodySchema = z
+  .object({
+    path: z.string().min(1).optional(),
+    parentPath: z.string().min(1).optional(),
+    title: z.string().trim().min(1).max(240).optional(),
+    parents: z.boolean().optional()
+  })
+  .refine((v) => Boolean(v.path || v.parentPath), {
+    message: "Either path or parentPath is required"
+  });
 
-export const fsWriteBodySchema = z.object({
-  path: z.string().min(1),
-  title: z.string().trim().min(1).max(240).optional(),
-  content: z.string().default(""),
-  contentFormat: documentContentFormatSchema.optional(),
-  richContent: z.unknown().optional(),
-  richSchemaVersion: z.number().int().min(1).max(100).nullable().optional(),
-  excerpt: z.string().max(2000).nullable().optional(),
-  coverImageUrl: z.string().max(2000).nullable().optional(),
-  tags: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
-  parents: z.boolean().optional()
-});
+export const fsWriteBodySchema = z
+  .object({
+    path: z.string().min(1).optional(),
+    parentPath: z.string().min(1).optional(),
+    title: z.string().trim().min(1).max(240).optional(),
+    content: z.string().default(""),
+    contentFormat: documentContentFormatSchema.optional(),
+    richContent: z.unknown().optional(),
+    richSchemaVersion: z.number().int().min(1).max(100).nullable().optional(),
+    excerpt: z.string().max(2000).nullable().optional(),
+    coverImageUrl: z.string().max(2000).nullable().optional(),
+    tags: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+    parents: z.boolean().optional()
+  })
+  .refine((v) => Boolean(v.path || v.parentPath), {
+    message: "Either path or parentPath is required"
+  });
 
 export const fsMoveBodySchema = z.object({
   src: z.string().min(1),

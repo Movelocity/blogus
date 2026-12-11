@@ -15,7 +15,7 @@ import {
   syncDocumentNodeLinks,
   syncLinksAfterSubtreeMove
 } from "./node-links.js";
-import { generateBase36Slug } from "../lib/base36-slug.js";
+import { generateBase36Slug, isAsciiSafeNodeName } from "../lib/base36-slug.js";
 
 export type SpaceNodesDatabase = PostgresJsDatabase<typeof schema>;
 
@@ -384,7 +384,7 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
     }
 
     const finalName =
-      input.name !== undefined
+      explicitName && isAsciiSafeNodeName(explicitName)
         ? await this.assertSiblingNameAvailable(input.spaceId, parentId, explicitName)
         : await this.allocateRandomSiblingName(input.spaceId, parentId);
 

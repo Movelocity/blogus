@@ -912,21 +912,6 @@ export function SpaceWorkspacePage() {
             <span className="truncate text-sm font-semibold text-foreground">{space?.name}</span>
           </Link>
 
-          {canEdit && space && (
-            <button
-              type="button"
-              onClick={() => {
-                closeMobileSidebar();
-                setSpaceSettingsOpen(true);
-              }}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-muted hover:text-foreground"
-              title="空间设置"
-              aria-label="空间设置"
-            >
-              <GearSixIcon className="h-4 w-4" />
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
@@ -1027,20 +1012,6 @@ export function SpaceWorkspacePage() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {node && !editing && currentPath && (
-              <button
-                type="button"
-                title={`复制虚拟路径：${currentPath}`}
-                onClick={async () => {
-                  const ok = await copyText(currentPath);
-                  notify(ok ? `已复制路径：${currentPath}` : "复制失败", ok ? "success" : "error");
-                }}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs text-muted-foreground hover:text-foreground"
-              >
-                <LinkIcon className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">复制路径</span>
-              </button>
-            )}
             {doc && !editing && (
               <>
                 <button
