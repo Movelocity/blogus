@@ -249,7 +249,7 @@ export function NoteCard({ note, isOwner, onUpdate, onDelete, onArchive, notify 
                 ) : (
                   <LockIcon className="h-3.5 w-3.5" />
                 )}
-                {isPublic ? "Public" : "Private"}
+                {isPublic ? "公开" : "私密"}
               </button>
 
               <label className="flex min-w-[8rem] flex-1 items-center gap-1.5 rounded-md border border-foreground/10 px-2.5 py-1.5 text-sm text-muted-foreground focus-within:border-foreground/20">

@@ -1,3 +1,4 @@
+import { usePageTitle } from "../hooks/useDocumentTitle";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BlogNote, CurrentUser, NoteVisibility } from "@blogus/shared";
 import { refreshSession, whoami } from "../lib/api";
@@ -17,6 +18,13 @@ import { SpinnerGapIcon } from "@phosphor-icons/react";
 
 const PAGE_SIZE = 15;
 
+function confirmPublication(content: string) {
+  const sensitive = /(?:password|passwd|密码|口令|secret|token|api[_-]?key)["']?\s*[:=：]\s*\S+|-----BEGIN [\w ]*PRIVATE KEY-----/i;
+  return !sensitive.test(content) || window.confirm(
+    "这条笔记可能包含密码或密钥。公开后，任何人都可以阅读和搜索。确定继续公开吗？"
+  );
+}
+
 function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : "操作失败";
 }
@@ -25,6 +33,7 @@ function errorMessage(cause: unknown): string {
  * 笔记页：公开 + 管理一体。登录显示编辑器与完整过滤，匿名只读公开笔记。
  */
 export function NotesPage() {
+  usePageTitle("笔记");
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [authReady, setAuthReady] = useState(false);
@@ -42,7 +51,7 @@ export function NotesPage() {
   const [selectedDate, setSelectedDate] = useState<string | undefined>(undefined);
 
   const { toasts, dismiss, notify } = useToast();
-  const loadingRef = useRef(false);
+  const requestId = useRef(0);
 
   // 判定登录态：先 refreshSession 探明是否有有效会话，再 whoami 取用户信息。
   // 直接调 whoami() 在匿名时返回 401 会触发 session-expired 跳登录，需先探明。
@@ -74,13 +83,12 @@ export function NotesPage() {
 
   const loadNotes = useCallback(
     async (pageNum: number, append: boolean) => {
-      if (loadingRef.current) return;
-      loadingRef.current = true;
+      const id = ++requestId.current;
       setLoading(true);
       try {
         let result;
         if (selectedDate) {
-          result = await listNotes({ visibility, date: selectedDate, page: 1, pageSize: PAGE_SIZE });
+          result = await listNotes({ visibility, date: selectedDate, page: pageNum, pageSize: PAGE_SIZE });
         } else if (searchKeyword) {
           result = await searchNotes(searchKeyword, { page: pageNum, pageSize: PAGE_SIZE });
         } else {
@@ -92,14 +100,14 @@ export function NotesPage() {
             pageSize: PAGE_SIZE,
           });
         }
+        if (id !== requestId.current) return;
         setNotes((prev) => (append ? [...prev, ...result.notes] : result.notes));
         setTotal(result.total);
         setPage(pageNum);
       } catch (cause) {
-        notify(errorMessage(cause), "error");
+        if (id === requestId.current) notify(errorMessage(cause), "error");
       } finally {
-        loadingRef.current = false;
-        setLoading(false);
+        if (id === requestId.current) setLoading(false);
       }
     },
     [visibility, selectedTag, showPublicOnly, selectedDate, searchKeyword, notify],
@@ -116,6 +124,7 @@ export function NotesPage() {
   const hasMore = notes.length < total;
 
   const handleCreate = async (content: string, tags: string[], isPublic: boolean) => {
+    if (isPublic && !confirmPublication(content)) return false;
     setCreating(true);
     try {
       await createNote({ content, isPublic, tags });
@@ -134,6 +143,9 @@ export function NotesPage() {
     id: string,
     updates: Partial<Pick<BlogNote, "content" | "isPublic" | "tags">>,
   ) => {
+    const note = notes.find((item) => item.id === id);
+    if (!note) return false;
+    if ((updates.isPublic ?? note.isPublic) && !confirmPublication(updates.content ?? note.content)) return false;
     try {
       await updateNote(id, updates);
       setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, ...updates } : n)));
@@ -157,6 +169,8 @@ export function NotesPage() {
   };
 
   const handleArchive = async (id: string, isArchived: boolean) => {
+    const note = notes.find((item) => item.id === id);
+    if (!isArchived && note?.isPublic && !confirmPublication(note.content)) return false;
     try {
       await archiveNote(id, isArchived);
       setNotes((prev) => prev.filter((n) => n.id !== id));
@@ -178,24 +192,16 @@ export function NotesPage() {
     return m;
   }, [notes]);
 
-  const emptyHint = searchKeyword
-    ? `没有找到包含「${searchKeyword}」的笔记`
-    : selectedDate
-      ? `${selectedDate} 当天没有笔记`
-      : selectedTag
-        ? "没有找到相关标签的笔记"
-        : isAuthenticated
-          ? "还没有笔记，开始写下第一条吧"
-          : "还没有公开笔记可查看";
+  const emptyHint = searchKeyword || selectedDate || selectedTag
+    ? "未找到笔记"
+    : isAuthenticated ? "暂无笔记" : "暂无公开笔记";
 
   return (
     <div className="flex flex-col gap-6 lg:flex-row">
       {/* 主内容区 */}
       <div className="min-w-0 flex-1 space-y-3 xl:mx-auto xl:w-full xl:max-w-3xl">
         <header className="mb-4">
-          <p className="font-mono text-sm uppercase tracking-[0.3em] text-muted-foreground">
-            随手记 · Notes
-          </p>
+          <h1 className="m-0 text-2xl font-light tracking-tight">随手记</h1>
         </header>
 
         {isAuthenticated && (
@@ -240,11 +246,6 @@ export function NotesPage() {
                 </button>
               </div>
             )}
-            {!hasMore && notes.length > 0 && (
-              <div className="pt-2 text-center text-base text-muted-foreground/60">
-                已显示全部 {total} 条笔记
-              </div>
-            )}
           </>
         )}
       </div>
@@ -259,9 +260,9 @@ export function NotesPage() {
         showArchivedOnly={showArchivedOnly}
         onToggleArchived={() => setShowArchivedOnly((v) => !v)}
         searchKeyword={searchKeyword}
-        onSearch={setSearchKeyword}
+        onSearch={(value) => { setSelectedDate(undefined); setSearchKeyword(value); }}
         selectedDate={selectedDate}
-        onSelectDate={setSelectedDate}
+        onSelectDate={(value) => { setSearchKeyword(""); setSelectedDate(value); }}
         tagStats={tagStats}
       />
 

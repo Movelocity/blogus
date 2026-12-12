@@ -1,3 +1,4 @@
+import { usePageTitle } from "../hooks/useDocumentTitle";
 import { ArrowLeft, Moon, Plus, Sun } from "@phosphor-icons/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
@@ -18,6 +19,7 @@ import { importPanes } from "../lib/text-cards";
 import { refreshSession } from "../lib/api";
 
 export function TextCardsPage() {
+  usePageTitle("卡片笔记");
   const navigate = useNavigate();
   const { theme, toggle: toggleTheme } = useTheme();
   const pageRef = useRef<HTMLDivElement>(null);

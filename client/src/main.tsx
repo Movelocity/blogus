@@ -1,7 +1,8 @@
 import { StrictMode, Suspense, lazy, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router";
 import { BlogLayout } from "./components/layouts/BlogLayout";
+import { usePageTitle } from "./hooks/useDocumentTitle";
 import { ScrollToTop } from "./components/ScrollToTop";
 import { SessionWatcher } from "./components/SessionWatcher";
 import { useTheme } from "./hooks/useTheme";
@@ -70,6 +71,19 @@ function PageLoader() {
   );
 }
 
+function NotFoundPage() {
+  usePageTitle("页面未找到");
+  return (
+    <section className="py-24 text-center">
+      <p className="font-mono tracking-widest text-accent">404</p>
+      <h1 className="my-4 text-3xl font-light">找不到这个页面</h1>
+      <p className="mb-8 text-muted-foreground">链接可能已失效，或地址输入有误。</p>
+      <Link className="mr-6 underline underline-offset-4" to="/">返回首页</Link>
+      <Link className="text-accent" to="/posts">浏览文章 →</Link>
+    </section>
+  );
+}
+
 function App() {
   useTheme();
   return (
@@ -83,6 +97,7 @@ function App() {
             <Route element={<ArchivePage />} path="/posts" />
             <Route element={<CalendarPage />} path="/timeline" />
             <Route element={<NotesPage />} path="/notes" />
+            <Route element={<NotFoundPage />} path="*" />
             <Route element={<LoginPage />} path="/login" />
           </Route>
           <Route element={<Navigate replace to="/admin" />} path="/spaces" />

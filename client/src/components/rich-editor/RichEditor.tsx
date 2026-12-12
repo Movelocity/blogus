@@ -1,4 +1,5 @@
 import { LexicalComposer } from "@lexical/react/LexicalComposer";
+import { AutoFocusPlugin } from "@lexical/react/LexicalAutoFocusPlugin";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { CheckListPlugin } from "@lexical/react/LexicalCheckListPlugin";
 import { registerCodeHighlighting } from "@lexical/code";
@@ -169,6 +170,7 @@ export function RichEditor({
             </div>
           </div>
         </div>
+        {embedded && <AutoFocusPlugin defaultSelection="rootStart" />}
         <HistoryPlugin />
         <ListPlugin />
         <CheckListPlugin />

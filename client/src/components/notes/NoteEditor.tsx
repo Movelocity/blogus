@@ -101,7 +101,7 @@ export function NoteEditor({ onSubmit, loading = false }: NoteEditorProps) {
             ) : (
               <LockIcon className="h-3.5 w-3.5" />
             )}
-            {isPublic ? "Public" : "Private"}
+            {isPublic ? "公开" : "私密"}
           </button>
 
           {showTagInput ? (

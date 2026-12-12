@@ -1,6 +1,8 @@
+import { usePageTitle } from "../hooks/useDocumentTitle";
 import { useEffect, useMemo, useState, useCallback } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ArrowLeft, ArrowRight, ArrowUpRight, X } from "@phosphor-icons/react";
+import { refreshSession } from "../lib/api";
 import type { CalendarDay } from "../lib/calendar";
 import { formatDateKey, generateMonthGrid } from "../lib/calendar";
 import type { DocumentCalendarSummary } from "@blogus/shared";
@@ -27,6 +29,9 @@ interface MonthIndex {
 /* ─────────────────── 主页面 ─────────────────── */
 
 export function CalendarPage() {
+  usePageTitle("时间线");
+  const [loggedIn, setLoggedIn] = useState(false);
+  useEffect(() => { void refreshSession().then(setLoggedIn); }, []);
   const [searchParams, setSearchParams] = useSearchParams();
   const [currentDate, setCurrentDate] = useState(() => {
     const fromUrl = parseMonthParams(
@@ -86,6 +91,11 @@ export function CalendarPage() {
   const selectedDay = selectedDate
     ? grid.find((day) => formatDateKey(day.date) === selectedKey)
     : null;
+
+  const nearest = selectedDate && !selectedPosts.length
+    ? grid.filter((day) => day.isCurrentMonth && monthData?.index[formatDateKey(day.date)]?.length)
+        .sort((a, b) => Math.abs(+a.date - +selectedDate) - Math.abs(+b.date - +selectedDate))[0]
+    : undefined;
 
   // 本月写作统计：有文章的天数 + 总篇数
   const stats = useMemo(() => {
@@ -164,7 +174,7 @@ export function CalendarPage() {
         </span>
 
         <p className="relative font-mono text-[11px] uppercase tracking-[0.3em] text-muted-foreground">
-          写作日历 · {year}
+          {year} 年
         </p>
 
         <div className="relative mt-3 flex flex-wrap items-end justify-between gap-6">
@@ -175,8 +185,8 @@ export function CalendarPage() {
           <div className="flex items-center gap-5 pb-1.5">
             <p className="hidden font-mono text-xs text-muted-foreground sm:block">
               {stats.posts > 0
-                ? `本月写了 ${stats.posts} 篇 · ${stats.days} 天`
-                : "本月还没动笔"}
+                ? `${stats.posts} 篇 · ${stats.days} 天`
+                : "暂无文章"}
             </p>
             <span className="hidden h-3 w-px bg-foreground/15 sm:block" />
             <button
@@ -259,6 +269,13 @@ export function CalendarPage() {
         <DateDetailPanel
           day={selectedDay}
           posts={selectedPosts}
+          emptyAction={loggedIn ? (
+            <Link to="/admin" className="text-accent">去写一篇 →</Link>
+          ) : nearest ? (
+            <button className="text-accent" onClick={() => setSelectedDate(nearest.date)}>
+              查看 {nearest.month} 月 {nearest.day} 日的文章 →
+            </button>
+          ) : <Link className="text-accent" to="/posts">浏览全部文章 →</Link>}
           onClose={() => setSelectedDate(null)}
         />
       ) : null}
@@ -298,12 +315,12 @@ function CalendarCell({ day, posts, isSelected, onSelect }: CalendarCellProps) {
       onClick={onSelect}
       className={`
         group relative flex min-h-[4.75rem] flex-col items-start gap-0.5 border-b border-r
-        border-foreground/[0.07] p-2 text-left transition-colors duration-150
+        border-foreground/[0.07] px-1 py-2 text-left transition-colors duration-150
         md:min-h-[6.25rem] md:p-2.5
-        ${day.isToday ? "bg-accent/[0.05]" : isFaded ? "bg-muted/40" : "hover:bg-muted/50"}
+        ${posts.length && !isFaded ? "bg-accent/10 hover:bg-accent/20" : day.isToday ? "bg-accent/[0.05]" : isFaded ? "bg-muted/40" : "hover:bg-muted/50"}
       `}
       role="gridcell"
-      aria-label={`${day.month}月${day.day}日 ${subText}`}
+      aria-label={`${day.month}月${day.day}日 ${subText}，${posts.length} 篇文章`}
       aria-selected={isSelected}
     >
       {/* 日期行：数字 + 休/班角标 + 文章数 */}
@@ -327,7 +344,7 @@ function CalendarCell({ day, posts, isSelected, onSelect }: CalendarCellProps) {
             </span>
           ) : null}
           {posts.length > 0 && !isFaded ? (
-            <span className="font-mono text-[9px] leading-none text-muted-foreground/70 md:hidden">
+            <span className="absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded-full bg-accent px-1.5 font-mono text-[11px] font-semibold text-background md:hidden">
               {posts.length}
             </span>
           ) : null}
@@ -380,10 +397,11 @@ function CalendarCell({ day, posts, isSelected, onSelect }: CalendarCellProps) {
 interface DateDetailPanelProps {
   day: CalendarDay;
   posts: DocumentCalendarSummary[];
+  emptyAction: React.ReactNode;
   onClose: () => void;
 }
 
-function DateDetailPanel({ day, posts, onClose }: DateDetailPanelProps) {
+function DateDetailPanel({ day, posts, emptyAction, onClose }: DateDetailPanelProps) {
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
@@ -474,7 +492,7 @@ function DateDetailPanel({ day, posts, onClose }: DateDetailPanelProps) {
 
           {posts.length === 0 ? (
             <p className="py-6 text-sm text-muted-foreground">
-              这一天没有发布文章——<Link to="/admin" onClick={onClose} className="underline decoration-foreground/20 underline-offset-4 hover:text-foreground">去写一篇？</Link>
+              暂无文章。{emptyAction}
             </p>
           ) : (
             <ul className="divide-y divide-foreground/[0.07]">

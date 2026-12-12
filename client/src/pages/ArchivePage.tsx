@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useNavigationType, useSearchParams } from "react-router";
 import { MagnifyingGlassIcon, XIcon } from "@phosphor-icons/react";
 import type { PublicDocumentSummary } from "@blogus/shared";
 import { buildSpaceDocHref, listPublicDocuments } from "../lib/spaces-api";
@@ -18,14 +18,48 @@ interface ArchiveMonthGroup {
   }>;
 }
 
+let lastArchivePosition: { key: string; y: number } | undefined;
+
 export function ArchivePage() {
   useDocumentTitle(formatPostPageTitle("文章"));
 
   const [posts, setPosts] = useState<PublicDocumentSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState("");
-  const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const navigation = useNavigationType();
+  const query = params.get("q") ?? "";
+  const searchInput = useRef<HTMLInputElement>(null);
+  const composing = useRef(false);
+
+  // 预编辑文本由输入法维护，路由只接收已上屏的搜索词。
+  useLayoutEffect(() => {
+    if (navigation === "POP" && searchInput.current) searchInput.current.value = query;
+  }, [navigation, query]);
+
+  const activeTag = params.get("tag") || null;
+  const expanded = params.has("more");
+
+  function updateFilters(values: Record<string, string | null>) {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(values)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    setParams(next, { replace: true });
+  }
+
+  useLayoutEffect(() => {
+    if (loading || error) return;
+    const key = navigation === "POP" ? location.key : location.state?.archiveKey;
+    if (lastArchivePosition && lastArchivePosition.key === key) {
+      window.scrollTo({ top: lastArchivePosition.y, behavior: "instant" });
+    }
+    return () => {
+      lastArchivePosition = { key: location.key, y: window.scrollY };
+    };
+  }, [loading, error, navigation, location.key]);
 
   useEffect(() => {
     setLoading(true);
@@ -50,7 +84,6 @@ export function ArchivePage() {
   }, [posts]);
 
   const normalizedQuery = query.trim().toLowerCase();
-  const isFiltering = Boolean(normalizedQuery || activeTag);
 
   const filteredPosts = useMemo(() => {
     return posts.filter((post) => {
@@ -65,72 +98,75 @@ export function ArchivePage() {
     });
   }, [posts, activeTag, normalizedQuery]);
 
+  const showSpaceName = filteredPosts.some((post) => post.spaceSlug !== filteredPosts[0].spaceSlug);
   const groups = useMemo(() => groupPostsByMonth(filteredPosts), [filteredPosts]);
 
-  const resetFilters = () => {
-    setQuery("");
-    setActiveTag(null);
-  };
+  function clearSearch(resetTag = false) {
+    if (searchInput.current) searchInput.current.value = "";
+    updateFilters({ q: null, tag: resetTag ? null : activeTag, more: null });
+    searchInput.current?.focus();
+  }
+  function setQuery(q: string) {
+    if (q !== query) updateFilters({ q, more: null });
+  }
+  const setActiveTag = (tag: string | null) => updateFilters({ tag, more: null });
+  const visibleTags = expanded ? tagStats : tagStats.filter(([tag, count], index) =>
+    tag === activeTag || (!normalizedQuery && index < 4 && count > 1)
+  );
 
   return (
     <div className="mx-auto w-full max-w-[1060px]">
-      {/* 页头：承接首页 01 · ARCHIVE 入口的眉题、轻字重主标题与检索栏 */}
-      <header className="pb-8 md:pb-10">
-        <p className="m-0 font-mono text-[11.5px] uppercase tracking-[0.42em] text-accent">
-          01 · ARCHIVE
-        </p>
-
-        <div className="mt-4 flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
-          <div>
-            <h1 className="m-0 flex flex-wrap items-baseline gap-3.5 text-[clamp(2.4rem,4.8vw,3.75rem)] font-light leading-[1.06] tracking-[-0.025em] text-foreground">
-              <span>文章</span>
-              <small className="font-mono text-[clamp(12px,1.05vw,14px)] font-normal tracking-[0.26em] text-dim-foreground">
-                POSTS
-              </small>
-            </h1>
-            <p className="m-0 mt-3 max-w-md text-[14.5px] leading-relaxed text-muted-foreground">
-              长文、归档与完整索引。
-            </p>
+      <header className="pb-4 md:pb-8">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div className="flex items-baseline gap-3">
+            <h1 className="m-0 text-[clamp(2.25rem,4vw,3rem)] font-light tracking-tight">文章</h1>
+            {!loading && !error && filteredPosts.length > 0 && (
+              <span role="status" className="text-sm tabular-nums text-muted-foreground">
+                {filteredPosts.length} 篇
+              </span>
+            )}
           </div>
 
           {!loading && !error && posts.length > 0 ? (
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:gap-6">
-              <span className="font-mono text-[11px] uppercase tracking-[0.22em] text-dim-foreground tabular-nums">
-                {isFiltering
-                  ? `MATCH · ${String(filteredPosts.length).padStart(2, "0")} / ${String(posts.length).padStart(2, "0")}`
-                  : `TOTAL · ${String(posts.length).padStart(2, "0")} 篇`}
-              </span>
-
-              <label className="group flex w-full items-center gap-2 border-b border-border pb-1.5 transition-colors focus-within:border-accent sm:w-56">
-                <MagnifyingGlassIcon
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5 shrink-0 text-dim-foreground transition-colors group-focus-within:text-accent"
-                />
-                <input
-                  type="search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape" && query) {
-                      e.preventDefault();
-                      setQuery("");
-                    }
-                  }}
-                  placeholder="检索标题、摘要或标签"
-                  aria-label="检索文章"
-                  className="w-full min-w-0 bg-transparent text-[13px] text-foreground outline-none placeholder:text-dim-foreground/80 [&::-webkit-search-cancel-button]:hidden"
-                />
-                {query ? (
-                  <button
-                    type="button"
-                    onClick={() => setQuery("")}
-                    aria-label="清空搜索词"
-                    className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-dim-foreground transition-colors hover:text-foreground"
-                  >
-                    <XIcon className="h-3 w-3" />
-                  </button>
-                ) : null}
-              </label>
+            <div className="flex min-h-11 w-full items-center gap-2 border-b border-border transition-colors focus-within:border-accent sm:w-64">
+              <MagnifyingGlassIcon
+                aria-hidden="true"
+                className="h-3.5 w-3.5 shrink-0 text-dim-foreground"
+              />
+              <input
+                type="search"
+                ref={searchInput}
+                defaultValue={query}
+                onCompositionStart={() => { composing.current = true; }}
+                onCompositionEnd={(e) => {
+                  composing.current = false;
+                  setQuery(e.currentTarget.value);
+                }}
+                onChange={(e) => {
+                  if (!composing.current) setQuery(e.currentTarget.value);
+                }}
+                onKeyDown={(e) => {
+                  if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === "Escape" && query) {
+                    e.preventDefault();
+                    clearSearch();
+                  }
+                }}
+                placeholder="搜索文章"
+                aria-label="搜索文章"
+                title="搜索标题、摘要或标签"
+                className="w-full min-w-0 bg-transparent text-base md:text-[13px] text-foreground outline-none placeholder:text-dim-foreground/80 [&::-webkit-search-cancel-button]:hidden"
+              />
+              {query ? (
+                <button
+                  type="button"
+                  onClick={() => clearSearch()}
+                  aria-label="清空搜索词"
+                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center text-dim-foreground transition-colors hover:text-foreground"
+                >
+                  <XIcon className="h-4 w-4" />
+                </button>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -139,23 +175,22 @@ export function ArchivePage() {
         {!loading && !error && tagStats.length > 0 ? (
           <nav
             aria-label="按标签筛选"
-            className="mt-7 flex flex-wrap items-center gap-2"
+            className="mt-4 md:mt-7 flex flex-wrap items-center gap-2"
           >
             <button
               type="button"
               onClick={() => setActiveTag(null)}
               aria-pressed={activeTag === null}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] tracking-[0.14em] uppercase transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors ${
                 activeTag === null
                   ? "border-accent/55 bg-accent/[0.08] text-foreground"
                   : "border-border text-dim-foreground hover:border-border-2 hover:text-foreground"
               }`}
             >
-              <span>ALL</span>
-              <span className="opacity-70">{posts.length}</span>
+              全部
             </button>
 
-            {tagStats.map(([tag, count]) => {
+            {visibleTags.map(([tag, count]) => {
               const selected = activeTag === tag;
               return (
                 <button
@@ -177,6 +212,16 @@ export function ArchivePage() {
                 </button>
               );
             })}
+            {(expanded || visibleTags.length < tagStats.length) && (
+              <button type="button" aria-expanded={expanded}
+                onClick={() => updateFilters({ more: expanded ? null : "1" })}
+                className="rounded-full px-2 py-1 text-xs text-accent hover:underline">
+                {expanded ? "收起 ↑" : "更多 ↓"}
+              </button>
+            )}
+            {activeTag && !tagStats.some(([tag]) => tag === activeTag) && (
+              <button className="text-sm text-accent" onClick={() => setActiveTag(null)}>#{activeTag} ×</button>
+            )}
           </nav>
         ) : null}
       </header>
@@ -189,10 +234,7 @@ export function ArchivePage() {
           className="border-t border-border py-10"
         >
           <div className="border-l-2 border-destructive pl-5">
-            <p className="m-0 font-mono text-[11px] uppercase tracking-[0.26em] text-destructive">
-              ERROR · ARCHIVE
-            </p>
-            <h2 className="m-0 mt-2 text-lg font-medium text-foreground">归档索引加载失败</h2>
+            <h2 className="m-0 mt-2 text-lg font-medium text-foreground">文章加载失败</h2>
             <p className="m-0 mt-1.5 text-sm leading-relaxed text-muted-foreground">{error}</p>
           </div>
         </section>
@@ -200,30 +242,21 @@ export function ArchivePage() {
 
       {!loading && !error && posts.length === 0 ? (
         <section className="border-y border-border py-16 text-center">
-          <p className="m-0 font-mono text-[11px] uppercase tracking-[0.32em] text-dim-foreground">
-            00 · EMPTY ARCHIVE
-          </p>
           <h2 className="m-0 mt-3 text-xl font-light tracking-tight text-foreground">暂无公开文章</h2>
-          <p className="m-0 mt-2 text-sm leading-relaxed text-muted-foreground">
-            在公开知识库中创建文章后，这里会自动按年月生成完整索引。
-          </p>
         </section>
       ) : null}
 
       {!loading && !error && posts.length > 0 && groups.length === 0 ? (
         <section className="border-y border-border py-16 text-center">
-          <p className="m-0 font-mono text-[11px] uppercase tracking-[0.32em] text-dim-foreground">
-            00 · NO MATCH
-          </p>
-          <p className="m-0 mt-3 text-[15px] text-muted-foreground">
-            没有找到匹配当前筛选条件的文章。
+          <p role="status" className="m-0 text-[15px] text-muted-foreground">
+            未找到文章
           </p>
           <button
             type="button"
-            onClick={resetFilters}
-            className="mt-5 inline-flex items-center gap-2 border-b border-accent pb-1 font-mono text-xs tracking-[0.18em] text-accent transition-opacity hover:opacity-80"
+            onClick={() => clearSearch(true)}
+            className="mt-5 inline-flex items-center gap-2 border-b border-accent pb-1 text-sm text-accent transition-opacity hover:opacity-80"
           >
-            重置筛选条件 →
+            清除筛选
           </button>
         </section>
       ) : null}
@@ -258,6 +291,7 @@ export function ArchivePage() {
                   return (
                     <Link
                       key={post.id}
+                      state={{ archiveSearch: location.search, archiveKey: location.key }}
                       to={buildSpaceDocHref(post.path, post.spaceSlug)}
                       className="group relative grid gap-1.5 py-5 text-left no-underline transition-colors sm:grid-cols-[4.25rem_1fr_auto] sm:items-baseline sm:gap-6 before:pointer-events-none before:absolute before:-inset-x-3 before:inset-y-0 before:rounded-sm before:bg-foreground/[0.022] before:opacity-0 before:transition-opacity hover:before:opacity-100 focus-visible:outline-none focus-visible:before:opacity-100 dark:before:bg-foreground/[0.03]"
                     >
@@ -273,7 +307,7 @@ export function ArchivePage() {
                           <h3 className="m-0 break-words text-[17.5px] font-normal leading-[1.45] tracking-[-0.01em] text-foreground transition-transform duration-300 sm:group-hover:translate-x-0.5 md:text-[19.5px]">
                             {post.title}
                           </h3>
-                          {post.spaceName ? (
+                          {showSpaceName && post.spaceName ? (
                             <span className="rounded-full border border-border/80 px-2 py-0.5 font-mono text-[10.5px] text-dim-foreground">
                               {post.spaceName}
                             </span>

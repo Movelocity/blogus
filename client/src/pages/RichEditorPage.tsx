@@ -1,3 +1,4 @@
+import { usePageTitle } from "../hooks/useDocumentTitle";
 import { ArrowLeft, DownloadSimple, Gear, Moon, Sun } from "@phosphor-icons/react";
 import { useCallback, useRef, useState } from "react";
 import { Link } from "react-router";
@@ -27,6 +28,7 @@ function formatSaveStatus(status: SaveStatus): string {
 }
 
 export function RichEditorPage() {
+  usePageTitle("富文本编辑器");
   const draft = loadDraft() ?? createEmptySnapshot();
   const { toasts, dismiss, notify } = useToast();
   const { theme, toggle: toggleTheme } = useTheme();

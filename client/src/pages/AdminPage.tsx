@@ -220,9 +220,6 @@ export function AdminPage() {
           <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
             <h1 className="m-0 flex flex-wrap items-baseline gap-3.5 text-[clamp(2.2rem,4.5vw,3.4rem)] font-light leading-[1.06] tracking-[-0.025em] text-foreground">
               <span>知识库</span>
-              <small className="font-mono text-sm font-normal tracking-[0.26em] text-dim-foreground">
-                SPACES
-              </small>
             </h1>
 
             <div className="flex flex-wrap items-center gap-5">
@@ -331,13 +328,13 @@ export function AdminPage() {
           </section>
         ) : filteredSpaces.length === 0 ? (
           <section className="border-y border-border py-16 text-center">
-            <p className="m-0 text-[15px] text-muted-foreground">没有匹配当前筛选条件的空间。</p>
+            <p className="m-0 text-[15px] text-muted-foreground">未找到空间</p>
             <button
               type="button"
               onClick={resetFilters}
               className="mt-4 inline-flex items-center gap-1.5 border-b border-accent pb-1 text-sm text-accent transition-opacity hover:opacity-80"
             >
-              重置筛选条件 →
+              清除筛选
             </button>
           </section>
         ) : (

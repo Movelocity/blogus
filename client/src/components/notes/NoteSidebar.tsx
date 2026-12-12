@@ -70,6 +70,7 @@ export function NoteSidebar({
   const [year, setYear] = useState(new Date().getFullYear());
   const [month, setMonth] = useState(new Date().getMonth() + 1);
   const [keyword, setKeyword] = useState(searchKeyword);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [calendarLoading, setCalendarLoading] = useState(true);
 
   useEffect(() => {
@@ -112,6 +113,7 @@ export function NoteSidebar({
 
   const handleDateClick = (cell: DayCell | null) => {
     if (!cell || cell.count === 0 || calendarLoading) return;
+    setCalendarOpen(false);
     if (selectedDate === cell.date) onSelectDate(undefined);
     else onSelectDate(cell.date);
   };
@@ -122,9 +124,47 @@ export function NoteSidebar({
   const totalNotes = Object.values(tagStats).reduce((s, n) => s + n, 0);
 
   return (
-    <aside className="space-y-3 lg:sticky lg:top-28 lg:max-h-[calc(100vh-9rem)] w-64 lg:shrink-0 lg:self-start lg:overflow-y-auto lg:overscroll-contain">
+    <aside className="order-first w-full space-y-3 lg:order-last lg:sticky lg:top-28 lg:max-h-[calc(100vh-9rem)] lg:w-64 lg:shrink-0 lg:self-start lg:overflow-y-auto lg:overscroll-contain">
+      <div className="flex items-center gap-1.5">
+        <label className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md bg-muted/50 px-2.5 text-sm text-muted-foreground focus-within:ring-1 focus-within:ring-ring">
+          <input
+            type="search"
+            aria-label="搜索笔记"
+            value={keyword}
+            onChange={(e) => setKeyword(e.target.value)}
+            onKeyDown={(e) => {
+              if (!e.nativeEvent.isComposing && e.keyCode !== 229 && e.key === "Enter") handleSearchSubmit();
+            }}
+            placeholder={isAuthenticated ? "搜索笔记" : "搜索公开笔记"}
+            className="w-full min-w-0 bg-transparent text-foreground outline-none placeholder:text-muted-foreground/60"
+          />
+        </label>
+        <button
+          onClick={handleSearchSubmit}
+          title="搜索"
+          aria-label="搜索"
+          className="btn-secondary h-8 w-8 px-0"
+        >
+          <MagnifyingGlassIcon className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {(searchKeyword || selectedDate) && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          {searchKeyword && (
+            <Chip onClick={() => onSearch("")} label={searchKeyword} />
+          )}
+          {selectedDate && <Chip onClick={() => onSelectDate(undefined)} label={selectedDate} />}
+        </div>
+      )}
+
       {/* 日历 */}
-      <section className="rounded-lg border border-foreground/10 p-2">
+      <button type="button" aria-expanded={calendarOpen} aria-controls="note-calendar"
+        onClick={() => setCalendarOpen(!calendarOpen)}
+        className="flex min-h-9 items-center gap-2 text-sm text-muted-foreground lg:hidden">
+        <CalendarBlankIcon />{calendarOpen ? "收起日历 ↑" : "按日期筛选 ↓"}
+      </button>
+      <section id="note-calendar" className={cn("rounded-lg border border-foreground/10 p-2 lg:block", !calendarOpen && "hidden")}>
         <div className="mb-2 flex items-center justify-between">
           <div className="flex items-center gap-1.5 text-base text-foreground">
             <CalendarBlankIcon className="h-4 w-4 text-muted-foreground" />
@@ -193,32 +233,8 @@ export function NoteSidebar({
         </div>
       </section>
 
-      {/* 过滤 + 搜索（仅登录） */}
       {isAuthenticated && (
         <section className="space-y-3 rounded-lg border border-foreground/10 p-2.5">
-          <div className="flex items-center gap-1.5">
-            <label className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md bg-muted/50 px-2.5 text-sm text-muted-foreground focus-within:ring-1 focus-within:ring-ring">
-              <input
-                type="text"
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleSearchSubmit();
-                }}
-                placeholder="搜索笔记"
-                className="w-full min-w-0 bg-transparent text-foreground outline-none placeholder:text-muted-foreground/60"
-              />
-            </label>
-            <button
-              onClick={handleSearchSubmit}
-              title="搜索"
-              aria-label="搜索"
-              className="btn-secondary h-8 w-8 px-0"
-            >
-              <MagnifyingGlassIcon className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
           <div className="grid grid-cols-2 gap-1.5">
             <FilterButton active={showPublicOnly} onClick={onTogglePublic}>
               公开
@@ -228,15 +244,6 @@ export function NoteSidebar({
               归档
             </FilterButton>
           </div>
-
-          {(searchKeyword || selectedDate) && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-              {searchKeyword && (
-                <Chip onClick={() => onSearch("")} label={searchKeyword} />
-              )}
-              {selectedDate && <Chip onClick={() => onSelectDate(undefined)} label={selectedDate} />}
-            </div>
-          )}
 
           <div>
             {sortedTags.length === 0 ? (

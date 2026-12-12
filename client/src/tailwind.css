@@ -358,9 +358,7 @@
 }
 
 .site-nav-drawer-link {
-  display: grid;
-  grid-template-columns: 36px 1fr auto;
-  align-items: baseline;
+  display: block;
   padding: 18px 4px;
   border-bottom: 1px solid var(--border);
   color: var(--muted-foreground);
@@ -373,14 +371,6 @@
 .site-nav-drawer-link:hover,
 .site-nav-drawer-link.is-active {
   color: var(--foreground);
-}
-
-.site-nav-drawer-idx,
-.site-nav-drawer-path {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.16em;
-  color: var(--dim-foreground);
 }
 
 .site-footer-shell {
@@ -406,19 +396,8 @@
   gap: 16px 32px;
 }
 
-.site-footer-tools {
-  padding: 28px 0;
-}
-
-.site-footer-kicker {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.28em;
-  text-transform: uppercase;
-  color: var(--dim-foreground);
-}
-
 .site-footer-links {
+  padding: 16px 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -427,8 +406,8 @@
 
 .site-footer-link {
   display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
+  min-height: 44px;
+  align-items: center;
   color: var(--muted-foreground);
   text-decoration: none;
   font-size: 13px;
@@ -440,20 +419,8 @@
   color: var(--foreground);
 }
 
-.site-footer-ext {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--dim-foreground);
-  transition: transform 0.25s ease, color 0.25s ease;
-}
-
-.site-footer-link:hover .site-footer-ext {
-  transform: translate(2px, -2px);
-  color: var(--accent);
-}
-
 .site-footer-meta {
-  padding: 20px 0 26px;
+  padding: 12px 0 20px;
   border-top: 1px solid var(--border);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -471,33 +438,15 @@
   color: var(--foreground);
 }
 
-.site-footer-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 20px;
-}
-
-.site-footer-sign {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.site-footer-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-
 .site-footer-top {
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--dim-foreground);
   font-family: inherit;
-  font-size: 11px;
-  letter-spacing: 0.18em;
+  font-size: 20px;
   cursor: pointer;
   transition: color 0.25s ease;
 }

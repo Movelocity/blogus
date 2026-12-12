@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   ArrowLeftIcon,
   ArrowsLeftRightIcon,
@@ -64,6 +64,7 @@ import { lexicalStateToMarkdown, markdownToLexicalState } from "../features/rich
 import { insertLinkCardAtCursor } from "../components/rich-editor/insertBlocks";
 import { LinkCardDialog } from "../components/rich-editor/LinkCardDialog";
 import { DialogOverlay } from "../components/shared/DialogOverlay";
+import { DocumentProperties, parseTags } from "../components/spaces/DocumentProperties";
 import { AssetPreview } from "../components/spaces/AssetPreview";
 import { SpaceSettingsDialog } from "../components/spaces/SpaceSettingsDialog";
 import type { SaveStatus } from "../components/rich-editor/context";
@@ -247,6 +248,8 @@ function TreeBranch({
 }
 
 export function SpaceWorkspacePage() {
+  const { archiveSearch, archiveKey } = useLocation().state ?? {};
+  const fromArchive = typeof archiveSearch === "string" && (!archiveSearch || archiveSearch.startsWith("?"));
   const { spaceSlug = "", "*": wildcardPath = "" } = useParams();
   const [searchParams] = useSearchParams();
   const isFullscreen = searchParams.get("fullscreen") === "1";
@@ -308,13 +311,12 @@ export function SpaceWorkspacePage() {
   // 文档编辑态
   const [editing, setEditing] = useState(false);
   const [editorMode, setEditorMode] = useState<DocumentContentFormat>("markdown");
-  const [mdPreviewOpen, setMdPreviewOpen] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 1024 : true
-  );
+  const [mdPreviewOpen, setMdPreviewOpen] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftContent, setDraftContent] = useState("");
   const [draftExcerpt, setDraftExcerpt] = useState("");
-  const [draftTags, setDraftTags] = useState("");
+  const [draftTags, setDraftTags] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState("");
   const [saving, setSaving] = useState(false);
 
   // Lexical 富文本状态桥接
@@ -330,6 +332,9 @@ export function SpaceWorkspacePage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadTargetParentRef = useRef<string | null>(null);
 
+  const returnTo = fromArchive ? "/posts" + archiveSearch : user ? "/admin" : "/posts";
+  const returnState = fromArchive ? { archiveKey } : undefined;
+  const returnLabel = user && !fromArchive ? "返回知识库管理" : "返回文章列表";
   const canEdit = Boolean(user && space && (user.role === "admin" || user.id === space.ownerId));
 
   useDocumentTitle(
@@ -394,9 +399,18 @@ export function SpaceWorkspacePage() {
     void loadWorkspace();
   }, [loadWorkspace]);
 
+  // 仅阅读视图去掉与文档标题相同的首行 H1，目录与正文共用相同输入。
+  const readingContent = useMemo(() => {
+    if (!doc || doc.contentFormat === "lexical") return "";
+    const first = doc.content.match(/^\s*#[ \t]+([^\r\n]+)(?:\r?\n|$)/);
+    return first && first[1].trim() === doc.title.trim()
+      ? doc.content.slice(first[0].length)
+      : doc.content;
+  }, [doc]);
+
   const analysis = useMemo(
-    () => (doc && doc.contentFormat !== "lexical" ? analyzeMarkdown(doc.content) : null),
-    [doc]
+    () => (doc && doc.contentFormat !== "lexical" ? analyzeMarkdown(readingContent) : null),
+    [doc, readingContent]
   );
 
   useEffect(() => {
@@ -418,10 +432,12 @@ export function SpaceWorkspacePage() {
   const enterEditMode = (mode?: DocumentContentFormat) => {
     if (!doc) return;
     const targetMode = mode ?? doc.contentFormat;
+    setMdPreviewOpen(false);
     setDraftTitle(doc.title);
     setDraftContent(doc.content);
     setDraftExcerpt(doc.excerpt ?? "");
-    setDraftTags(doc.tags.join(", "));
+    setDraftTags(doc.tags);
+    setTagInput("");
     setEditorMode(targetMode);
 
     if (targetMode === "lexical") {
@@ -470,10 +486,11 @@ export function SpaceWorkspacePage() {
     if (!doc) return;
     setSaving(true);
     try {
-      const tags = draftTags
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean);
+      const tags = parseTags(draftTags, tagInput);
+      if (tags.length > 20 || tags.some((tag) => tag.length > 60)) {
+        notify("请检查文档属性，最多 20 个标签，每个不超过 60 个字符", "error");
+        return;
+      }
 
       let content = draftContent;
       let richContent: unknown = undefined;
@@ -850,10 +867,10 @@ export function SpaceWorkspacePage() {
       <div className="site-canvas flex h-[100dvh] flex-col items-center justify-center gap-4 px-6 text-center">
         <p className="text-lg font-medium text-foreground">{error}</p>
         <Link
-          to={user ? "/admin" : "/posts"}
+          to={returnTo} state={returnState}
           className="rounded-full bg-primary px-5 py-2 text-sm font-medium text-primary-foreground"
         >
-          {user ? "返回知识库管理" : "返回文章列表"}
+          {returnLabel}
         </Link>
       </div>
     );
@@ -888,6 +905,7 @@ export function SpaceWorkspacePage() {
 
       {/* 左侧飞书式文档树边栏（桌面端分栏 / 移动端抽屉） */}
       <aside
+        inert={!sidebarOpen}
         className={`fixed inset-y-0 left-0 z-40 flex w-[82vw] max-w-xs shrink-0 flex-col border-r border-border bg-background/95 shadow-2xl backdrop-blur-md transition-transform duration-200 md:static md:z-auto md:max-w-none md:bg-background/80 md:shadow-none md:transition-all ${
           sidebarOpen
             ? "translate-x-0 md:w-72"
@@ -896,9 +914,9 @@ export function SpaceWorkspacePage() {
       >
         <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-3">
           <Link
-            to={user ? "/admin" : "/posts"}
+            to={returnTo} state={returnState}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-            title={user ? "返回知识库管理" : "返回文章列表"}
+            title={returnLabel}
           >
             <ArrowLeftIcon className="h-4 w-4" />
           </Link>
@@ -973,8 +991,14 @@ export function SpaceWorkspacePage() {
       {/* 右侧主区域 */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* 顶栏面包屑与操作 */}
-        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/70 px-4 backdrop-blur-md">
-          <div className="flex min-w-0 items-center gap-2 text-sm">
+        <header className="flex h-14 shrink-0 items-center justify-between gap-1 border-b border-border bg-background/70 px-2 backdrop-blur-md sm:gap-3 sm:px-4">
+          <div className="flex min-w-0 flex-1 items-center gap-1 text-sm sm:gap-2">
+            {!editing && (
+              <Link to={returnTo} state={returnState} aria-label={returnLabel}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg hover:bg-muted md:hidden">
+                <ArrowLeftIcon className="h-4 w-4" />
+              </Link>
+            )}
             <button
               type="button"
               onClick={() => setSidebarOpen((v) => !v)}
@@ -984,25 +1008,39 @@ export function SpaceWorkspacePage() {
               <ListIcon className="h-4 w-4" />
             </button>
 
-            <nav className="flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
-              <Link to={`/spaces/${spaceSlug}`} className="truncate hover:text-foreground">
-                {space?.name}
-              </Link>
-              {ancestors.map((anc, idx) => {
-                const ancPath = `/${spaceSlug}/${ancestors
-                  .slice(0, idx + 1)
-                  .map((a) => a.name)
-                  .join("/")}`;
-                return (
-                  <span key={anc.id} className="flex items-center gap-1.5">
-                    <span>/</span>
-                    <Link to={buildSpaceDocHref(ancPath)} className="truncate hover:text-foreground">
-                      {anc.title}
-                    </Link>
-                  </span>
-                );
-              })}
-              {node && (
+            <nav className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-xs text-muted-foreground">
+              <div className={editing ? "hidden min-w-0 max-w-[40%] items-center gap-1.5 overflow-hidden xl:flex" : "contents"}>
+                <Link to={`/spaces/${spaceSlug}`} className="truncate hover:text-foreground">
+                  {space?.name}
+                </Link>
+                {ancestors.map((anc, idx) => {
+                  const ancPath = `/${spaceSlug}/${ancestors
+                    .slice(0, idx + 1)
+                    .map((a) => a.name)
+                    .join("/")}`;
+                  return (
+                    <span key={anc.id} className="flex items-center gap-1.5">
+                      <span>/</span>
+                      <Link to={buildSpaceDocHref(ancPath)} className="truncate hover:text-foreground">
+                        {anc.title}
+                      </Link>
+                    </span>
+                  );
+                })}
+              </div>
+              {editing && doc ? (
+                <>
+                  <span className="hidden xl:inline">/</span>
+                  <input aria-label="文档标题" placeholder="文档标题" maxLength={240} enterKeyHint="done"
+                    value={draftTitle} onChange={(e) => setDraftTitle(e.target.value)}
+                    onBlur={() => { if (!draftTitle.trim()) setDraftTitle(doc.title); }}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.key === "Enter") e.currentTarget.blur();
+                    }}
+                    className="h-9 min-w-0 flex-1 truncate rounded-md bg-transparent px-1 text-base font-medium text-foreground outline-none hover:bg-muted/50 focus:bg-muted focus:ring-1 focus:ring-accent sm:px-2 sm:text-sm max-sm:focus:absolute max-sm:focus:inset-x-2 max-sm:focus:z-10 max-sm:focus:bg-background" />
+                </>
+              ) : node && (
                 <span className="flex items-center gap-1.5 font-medium text-foreground">
                   <span>/</span>
                   <span className="truncate">{node.title}</span>
@@ -1011,7 +1049,7 @@ export function SpaceWorkspacePage() {
             </nav>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-2">
             {doc && !editing && (
               <>
                 <button
@@ -1040,7 +1078,13 @@ export function SpaceWorkspacePage() {
 
             {doc && editing && (
               <>
-                <div className="flex items-center rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+                <select aria-label="编辑模式" value={editorMode}
+                  onChange={(e) => handleSwitchEditorMode(e.target.value as DocumentContentFormat)}
+                  className="h-9 w-14 rounded-md bg-muted px-1 text-xs lg:hidden">
+                  <option value="markdown">MD</option>
+                  <option value="lexical">富文本</option>
+                </select>
+                <div className="hidden items-center rounded-lg border border-border bg-muted/40 p-0.5 text-xs lg:flex">
                   <button
                     type="button"
                     onClick={() => handleSwitchEditorMode("markdown")}
@@ -1069,7 +1113,8 @@ export function SpaceWorkspacePage() {
                   <button
                     type="button"
                     onClick={() => setMdPreviewOpen((v) => !v)}
-                    title={mdPreviewOpen ? "收起右侧预览" : "展开右侧预览"}
+                    aria-pressed={mdPreviewOpen}
+                    title={mdPreviewOpen ? "关闭预览" : "预览"}
                     className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs transition ${
                       mdPreviewOpen
                         ? "border-accent/50 bg-accent/10 text-foreground"
@@ -1085,12 +1130,16 @@ export function SpaceWorkspacePage() {
                   </button>
                 )}
 
+                <DocumentProperties tags={draftTags} input={tagInput} excerpt={draftExcerpt}
+                  onTags={setDraftTags} onInput={setTagInput} onExcerpt={setDraftExcerpt} />
                 <button
                   type="button"
+                  aria-label="取消编辑"
                   onClick={() => setEditing(false)}
                   className="inline-flex h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-xs text-muted-foreground hover:text-foreground"
                 >
-                  取消
+                  <XIcon size={16} className="sm:hidden" />
+                  <span className="hidden sm:inline">取消</span>
                 </button>
                 <button
                   type="button"
@@ -1098,7 +1147,7 @@ export function SpaceWorkspacePage() {
                   onClick={() => void handleSaveDocument()}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground disabled:opacity-60"
                 >
-                  <FloppyDiskIcon className="h-3.5 w-3.5" />
+                  <FloppyDiskIcon className="hidden h-3.5 w-3.5 sm:block" />
                   {saving ? "保存中..." : "保存"}
                 </button>
               </>
@@ -1112,29 +1161,6 @@ export function SpaceWorkspacePage() {
             <div className="mx-auto max-w-2xl p-8 text-sm text-destructive">{error}</div>
           ) : doc && editing ? (
             <div className="flex h-full flex-col">
-              <div className="border-b border-border/70 bg-background/50 px-6 py-4">
-                <input
-                  value={draftTitle}
-                  onChange={(e) => setDraftTitle(e.target.value)}
-                  placeholder="文档标题"
-                  className="w-full bg-transparent text-2xl font-semibold text-foreground outline-none placeholder:text-muted-foreground"
-                />
-                <div className="mt-3 flex flex-wrap gap-3 text-xs">
-                  <input
-                    value={draftTags}
-                    onChange={(e) => setDraftTags(e.target.value)}
-                    placeholder="标签（逗号分隔，例如：架构, API）"
-                    className="h-8 min-w-[200px] flex-1 rounded-md border border-border bg-background/60 px-2.5 text-foreground outline-none focus:border-accent"
-                  />
-                  <input
-                    value={draftExcerpt}
-                    onChange={(e) => setDraftExcerpt(e.target.value)}
-                    placeholder="摘要（可选）"
-                    className="h-8 min-w-[220px] flex-[2] rounded-md border border-border bg-background/60 px-2.5 text-foreground outline-none focus:border-accent"
-                  />
-                </div>
-              </div>
-
               {editorMode === "markdown" ? (
                 <div
                   className={`grid min-h-0 flex-1 grid-cols-1 ${
@@ -1142,11 +1168,15 @@ export function SpaceWorkspacePage() {
                   }`}
                 >
                   <textarea
+                    autoFocus
+                    aria-label="Markdown 正文"
                     value={draftContent}
                     onChange={(e) => setDraftContent(e.target.value)}
                     placeholder="使用 Markdown 编写正文..."
                     className={`h-full min-h-[420px] w-full resize-none bg-transparent p-4 font-mono text-sm leading-relaxed text-foreground outline-none md:p-6 ${
-                      mdPreviewOpen ? "hidden lg:block lg:border-r lg:border-border" : "block"
+                      mdPreviewOpen
+                        ? "hidden lg:block lg:border-r lg:border-border"
+                        : "block lg:px-[max(1.5rem,calc(50%_-_24rem))] lg:text-base lg:leading-7"
                     }`}
                   />
                   {mdPreviewOpen && (
@@ -1223,7 +1253,7 @@ export function SpaceWorkspacePage() {
                     />
                   </Suspense>
                 ) : (
-                  <MarkdownView content={doc.content || "*暂无正文内容*"} currentPath={currentPath} />
+                  <MarkdownView content={readingContent || (doc.content ? "" : "*暂无正文内容*")} currentPath={currentPath} />
                 )}
 
                 {children.length > 0 && (
@@ -1414,9 +1444,11 @@ export function SpaceWorkspacePage() {
                     {!node && space?.icon && <span className="shrink-0 text-2xl leading-none sm:text-3xl">{space.icon}</span>}
                     <span className="break-words">{node ? node.title : space?.name}</span>
                   </h1>
-                  <p className="m-0 mt-2 break-all text-sm leading-relaxed text-muted-foreground">
-                    {node ? `目录路径：${currentPath}` : space?.description || "选择左侧目录浏览文档，或创建新内容。"}
-                  </p>
+                  {(node || space?.description) && (
+                    <p className="m-0 mt-2 break-all text-sm leading-relaxed text-muted-foreground">
+                      {node ? currentPath : space?.description}
+                    </p>
+                  )}
                 </div>
 
                 {canEdit && (
@@ -1465,7 +1497,7 @@ export function SpaceWorkspacePage() {
 
               {children.length === 0 ? (
                 <div className="mt-10 rounded-2xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">
-                  当前目录下还没有文档或文件
+                  空目录
                 </div>
               ) : (
                 <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1539,10 +1571,7 @@ export function SpaceWorkspacePage() {
                   <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
                     <FileTextIcon className="h-5 w-5" />
                   </span>
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-foreground">新建文档</div>
-                    <div className="mt-0.5 text-xs text-muted-foreground">支持 Markdown 与富文本双视图编辑</div>
-                  </div>
+                  <span className="text-sm font-medium text-foreground">新建文档</span>
                 </button>
 
                 <button
@@ -1553,10 +1582,7 @@ export function SpaceWorkspacePage() {
                   <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-500">
                     <FolderPlusIcon className="h-5 w-5" />
                   </span>
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-foreground">新建文件夹</div>
-                    <div className="mt-0.5 text-xs text-muted-foreground">用于分组管理文档与附件</div>
-                  </div>
+                  <span className="text-sm font-medium text-foreground">新建文件夹</span>
                 </button>
 
                 <button
@@ -1571,10 +1597,7 @@ export function SpaceWorkspacePage() {
                   <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-500">
                     <UploadSimpleIcon className="h-5 w-5" />
                   </span>
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-foreground">上传文件 / 图片</div>
-                    <div className="mt-0.5 text-xs text-muted-foreground">上传附件并挂载到目录树中</div>
-                  </div>
+                  <span className="text-sm font-medium text-foreground">上传文件</span>
                 </button>
               </div>
             ) : (

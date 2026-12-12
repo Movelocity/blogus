@@ -1,3 +1,4 @@
+import { usePageTitle } from "../hooks/useDocumentTitle";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import type { CurrentUser } from "@blogus/shared";
@@ -40,6 +41,7 @@ function normalizeUserCode(userCode: string): string | null {
  * 不自动授权，需用户点击确认后才调用 authorize。
  */
 export function CliAuthPage() {
+  usePageTitle("命令行授权");
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 

@@ -100,6 +100,8 @@ export function Navigation({ variant = "default" }: { variant?: "default" | "lan
             aria-label={isMobileMenuOpen ? "关闭菜单" : "打开菜单"}
             title={isMobileMenuOpen ? "关闭菜单" : "打开菜单"}
             onClick={() => setIsMobileMenuOpen((open) => !open)}
+            aria-expanded={isMobileMenuOpen}
+            aria-controls="mobile-nav"
             className="site-nav-icon site-nav-burger"
           >
             {isMobileMenuOpen ? (
@@ -115,18 +117,16 @@ export function Navigation({ variant = "default" }: { variant?: "default" | "lan
         </div>
       </div>
 
-      <div className={`site-nav-drawer${isMobileMenuOpen ? " is-open" : ""}`}>
+      <div id="mobile-nav" inert={!isMobileMenuOpen} className={`site-nav-drawer${isMobileMenuOpen ? " is-open" : ""}`}>
         <nav className="site-nav-drawer-list" aria-label="移动端导航">
-          {navLinks.map((link, idx) => (
+          {navLinks.map((link) => (
             <NavLink
               key={link.to}
               to={link.to}
               onClick={() => setIsMobileMenuOpen(false)}
               className={({ isActive }) => `site-nav-drawer-link${isActive ? " is-active" : ""}`}
             >
-              <span className="site-nav-drawer-idx">0{idx + 1}</span>
-              <span>{link.name}</span>
-              <span className="site-nav-drawer-path">{link.to}</span>
+              {link.name}
             </NavLink>
           ))}
         </nav>

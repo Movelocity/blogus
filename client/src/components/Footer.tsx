@@ -33,19 +33,13 @@ export function Footer({
     <div className="site-footer-shell">
       <footer className="site-footer">
         <div className="site-footer-inner">
-          <div className="site-footer-row site-footer-tools">
-            <span className="site-footer-kicker">UTILITIES · WORKBENCH</span>
-            <nav className="site-footer-links" aria-label="工具与管理">
-              {toolLinks.map((link) => (
-                <Link key={link.to} to={link.to} className="site-footer-link">
-                  <span>{link.name}</span>
-                  <span className="site-footer-ext" aria-hidden="true">
-                    ↗
-                  </span>
-                </Link>
-              ))}
-            </nav>
-          </div>
+          <nav className="site-footer-links" aria-label="工具与管理">
+            {toolLinks.map((link) => (
+              <Link key={link.to} to={link.to} className="site-footer-link">
+                {link.name}
+              </Link>
+            ))}
+          </nav>
 
           <div className="site-footer-row site-footer-meta">
             <span className="site-footer-copy">
@@ -54,20 +48,15 @@ export function Footer({
 
             <IcpLink className="site-footer-icp" />
 
-            <div className="site-footer-right">
-              <span className="site-footer-sign">
-                <span className="site-footer-dot" aria-hidden="true" />
-                LOOK UP.
-              </span>
-              <button
-                type="button"
-                className="site-footer-top"
-                onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-                aria-label="回到顶部"
-              >
-                TOP ↑
-              </button>
-            </div>
+            <button
+              type="button"
+              className="site-footer-top"
+              onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+              aria-label="回到顶部"
+              title="回到顶部"
+            >
+              ↑
+            </button>
           </div>
         </div>
       </footer>
