@@ -105,7 +105,7 @@ export function SlashMenuPlugin({
   onLinkCard: () => void;
 }) {
   const [editor] = useLexicalComposerContext();
-  const { notify, addAsset } = useRichEditorContext();
+  const { notify, addAsset, uploadFile } = useRichEditorContext();
   const [match, setMatch] = useState<SlashMatch | null>(null);
   const [commands, setCommands] = useState<SlashCommand[]>([]);
   const [active, setActive] = useState(0);
@@ -403,7 +403,7 @@ export function SlashMenuPlugin({
           const file = e.target.files?.[0];
           e.target.value = "";
           if (!file) return;
-          void uploadImageOrAttachment(file, notify).then((result) => {
+          void uploadImageOrAttachment(file, notify, uploadFile).then((result) => {
             if (!result) return;
             insertUploadResult(editor, result, addAsset);
           });
@@ -417,7 +417,7 @@ export function SlashMenuPlugin({
           const file = e.target.files?.[0];
           e.target.value = "";
           if (!file) return;
-          void uploadImageOrAttachment(file, notify).then((result) => {
+          void uploadImageOrAttachment(file, notify, uploadFile).then((result) => {
             if (!result || result.kind !== "attachment") return;
             insertUploadResult(editor, result, addAsset);
           });

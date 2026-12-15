@@ -1027,6 +1027,28 @@ test("Private space asset access control via /api/assets/:id/raw", async () => {
   assert.match(String(mdRaw.headers["content-disposition"]), /filename\*=UTF-8''/);
   assert.equal(mdRaw.body, "# 中文标题");
 
+  // List assets in private space: anonymous blocked, owner gets all or image-only
+  const anonList = await app.inject({ method: "GET", url: `/api/assets?spaceId=${space.id}` });
+  assert.equal(anonList.statusCode, 404);
+
+  const ownerListAll = await app.inject({
+    method: "GET",
+    url: `/api/assets?spaceId=${space.id}`,
+    headers: { authorization: "Bearer owner" }
+  });
+  assert.equal(ownerListAll.statusCode, 200);
+  assert.equal((ownerListAll.json().assets as SpaceAsset[]).length, 2);
+
+  const ownerListImages = await app.inject({
+    method: "GET",
+    url: `/api/assets?spaceId=${space.id}&kind=image`,
+    headers: { authorization: "Bearer owner" }
+  });
+  assert.equal(ownerListImages.statusCode, 200);
+  const imageAssets = ownerListImages.json().assets as SpaceAsset[];
+  assert.equal(imageAssets.length, 1);
+  assert.equal(imageAssets[0].filename, "secret.png");
+
   await app.close();
 });
 

@@ -41,6 +41,30 @@ export function createAssetRoutes(
   return async (app) => {
     const repos = createRepos(app);
 
+    app.get<{
+      Querystring: {
+        spaceId?: string;
+        kind?: string;
+      };
+    }>("/", { preHandler: app.optionalAuthenticate }, async (request, reply) => {
+      const spaceId = request.query.spaceId;
+      if (!spaceId) {
+        return sendApiError(reply, 400, "missing_space_id", "Query parameter spaceId is required");
+      }
+
+      const space = await repos.spaces.getSpaceById(spaceId);
+      if (!space || !canReadSpace(space, request.currentUser)) {
+        return sendApiError(reply, 404, "space_not_found", "Space not found");
+      }
+
+      let list = await repos.assets.listAssetsBySpace(space.id);
+      if (request.query.kind === "image") {
+        list = list.filter((item) => item.mimeType.startsWith("image/"));
+      }
+
+      return { assets: list };
+    });
+
     app.post<{
       Querystring: {
         spaceId?: string;

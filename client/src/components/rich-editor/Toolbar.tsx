@@ -82,7 +82,7 @@ export function Toolbar({
   embedded?: boolean;
 }) {
   const [editor] = useLexicalComposerContext();
-  const { notify, addAsset } = useRichEditorContext();
+  const { notify, addAsset, uploadFile } = useRichEditorContext();
   const [formats, setFormats] = useState<Set<Format>>(new Set());
   const rootRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -139,13 +139,13 @@ export function Toolbar({
   };
 
   const handleImagePick = async (file: File) => {
-    const result = await uploadImageOrAttachment(file, notify);
+    const result = await uploadImageOrAttachment(file, notify, uploadFile);
     if (!result) return;
     insertUploadResult(editor, result, addAsset);
   };
 
   const handleFilePick = async (file: File) => {
-    const result = await uploadImageOrAttachment(file, notify);
+    const result = await uploadImageOrAttachment(file, notify, uploadFile);
     if (!result || result.kind !== "attachment") return;
     insertUploadResult(editor, result, addAsset);
   };

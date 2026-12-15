@@ -22,6 +22,7 @@ import { FileDropPlugin } from "../../features/rich-editor/plugins/FileDropPlugi
 import { FloatingMenuPlugin } from "../../features/rich-editor/plugins/FloatingMenuPlugin";
 import { PastePlugin } from "../../features/rich-editor/plugins/PastePlugin";
 import type { AssetRef } from "../../features/rich-editor/assets";
+import type { CustomUploadHandler } from "../../features/rich-editor/plugins/upload";
 import { ensureNonEmptyEditorState, draftFingerprint } from "../../features/rich-editor/storage";
 import type { ToastType } from "../../lib/toast";
 import "../../features/rich-editor/rich-editor.css";
@@ -103,6 +104,7 @@ export function RichEditor({
   chromeHidden = false,
   embedded = false,
   disableLocalAutoSave = false,
+  uploadFile,
   className = "",
 }: {
   initialEditorState?: SerializedEditorState;
@@ -121,6 +123,7 @@ export function RichEditor({
   chromeHidden?: boolean;
   embedded?: boolean;
   disableLocalAutoSave?: boolean;
+  uploadFile?: CustomUploadHandler;
   className?: string;
 }) {
   const initialConfig = useMemo(
@@ -140,8 +143,8 @@ export function RichEditor({
   );
 
   const contextValue = useMemo(
-    () => ({ notify, addAsset }),
-    [addAsset, notify],
+    () => ({ notify, addAsset, uploadFile }),
+    [addAsset, notify, uploadFile],
   );
 
   const handleLinkCard = useCallback(() => onLinkCardRequest(), [onLinkCardRequest]);

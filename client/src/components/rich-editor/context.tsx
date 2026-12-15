@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { AssetRef } from "../../features/rich-editor/assets";
+import type { CustomUploadHandler } from "../../features/rich-editor/plugins/upload";
 import type { ToastType } from "../../lib/toast";
 
 export type SaveStatus = { kind: "saved"; at: Date } | { kind: "dirty" };
@@ -8,6 +9,7 @@ export type SaveStatus = { kind: "saved"; at: Date } | { kind: "dirty" };
 export type RichEditorContextValue = {
   notify: (message: string, type?: ToastType) => void;
   addAsset: (ref: AssetRef) => void;
+  uploadFile?: CustomUploadHandler;
 };
 
 export const RichEditorContext = createContext<RichEditorContextValue | null>(null);

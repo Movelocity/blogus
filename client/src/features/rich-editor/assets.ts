@@ -13,10 +13,10 @@ export type AssetRef = {
 
 export function createAssetRef(
   file: File,
-  upload: { url: string; key?: string; bucket?: string },
+  upload: { id?: string; url: string; key?: string; bucket?: string },
 ): AssetRef {
   return {
-    id: crypto.randomUUID(),
+    id: upload.id ?? crypto.randomUUID(),
     url: upload.url,
     key: upload.key,
     bucket: upload.bucket,

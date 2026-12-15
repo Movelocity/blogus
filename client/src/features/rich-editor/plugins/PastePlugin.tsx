@@ -17,7 +17,7 @@ function isImageFile(file: File) {
 
 export function PastePlugin() {
   const [editor] = useLexicalComposerContext();
-  const { notify, addAsset } = useRichEditorContext();
+  const { notify, addAsset, uploadFile } = useRichEditorContext();
 
   useEffect(() => {
     return editor.registerCommand(
@@ -34,7 +34,7 @@ export function PastePlugin() {
           event.preventDefault();
           void (async () => {
             for (const file of imageFiles) {
-              const result = await uploadImageOrAttachment(file, notify);
+              const result = await uploadImageOrAttachment(file, notify, uploadFile);
               if (!result || result.kind !== "image") continue;
               insertUploadResult(editor, result, addAsset);
             }
@@ -46,7 +46,7 @@ export function PastePlugin() {
           event.preventDefault();
           void (async () => {
             for (const file of otherFiles) {
-              const result = await uploadImageOrAttachment(file, notify);
+              const result = await uploadImageOrAttachment(file, notify, uploadFile);
               if (!result || result.kind !== "attachment") continue;
               insertUploadResult(editor, result, addAsset);
             }

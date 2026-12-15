@@ -41,7 +41,7 @@ function readViewportMetrics(): ViewportMetrics | null {
 export function DialogOverlay({
   onClose,
   closeDisabled = false,
-  backdropClassName = "bg-black/50 backdrop-blur-[1px]",
+  backdropClassName = "bg-black/20 backdrop-blur-[1px]",
   zIndexClassName = "z-50",
   children
 }: DialogOverlayProps) {

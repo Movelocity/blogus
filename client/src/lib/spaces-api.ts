@@ -138,6 +138,12 @@ export function uploadSpaceAsset(
   });
 }
 
+export function listSpaceAssets(spaceId: string, options: { kind?: "image" } = {}) {
+  const params = new URLSearchParams({ spaceId });
+  if (options.kind) params.set("kind", options.kind);
+  return request<{ assets: SpaceAsset[] }>(`/assets?${params.toString()}`);
+}
+
 export function deleteSpaceAsset(id: string) {
   return request<{ ok: boolean }>(`/assets/${id}`, {
     method: "DELETE"

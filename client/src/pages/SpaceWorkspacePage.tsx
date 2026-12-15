@@ -61,11 +61,12 @@ import { ToastView, useToast } from "../lib/toast";
 import type { AssetRef } from "../features/rich-editor/assets";
 import { createEmptyEditorState } from "../features/rich-editor/storage";
 import { lexicalStateToMarkdown, markdownToLexicalState } from "../features/rich-editor/lexicalMarkdown";
-import { insertLinkCardAtCursor } from "../components/rich-editor/insertBlocks";
+import { insertImageAtCursor, insertLinkCardAtCursor } from "../components/rich-editor/insertBlocks";
 import { LinkCardDialog } from "../components/rich-editor/LinkCardDialog";
 import { DialogOverlay } from "../components/shared/DialogOverlay";
 import { DocumentProperties, parseTags } from "../components/spaces/DocumentProperties";
 import { AssetPreview } from "../components/spaces/AssetPreview";
+import { SpaceImageLibraryDialog } from "../components/spaces/SpaceImageLibraryDialog";
 import { SpaceSettingsDialog } from "../components/spaces/SpaceSettingsDialog";
 import type { SaveStatus } from "../components/rich-editor/context";
 
@@ -274,8 +275,9 @@ export function SpaceWorkspacePage() {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [treeFilter, setTreeFilter] = useState("");
 
-  // 新建弹窗、节点更多操作弹窗与空间设置弹窗
+  // 新建弹窗、节点更多操作弹窗、空间设置弹窗与图片库弹窗
   const [spaceSettingsOpen, setSpaceSettingsOpen] = useState(false);
+  const [imageLibraryOpen, setImageLibraryOpen] = useState(false);
   const [createDialog, setCreateDialog] = useState<{
     parentId: string | null;
     parentTitle?: string;
@@ -328,9 +330,10 @@ export function SpaceWorkspacePage() {
   const getRichStateRef = useRef<(() => SerializedEditorState) | null>(null);
   const richEditorRef = useRef<LexicalEditor | null>(null);
 
-  // 隐藏文件上传 input
+  // 隐藏文件上传 input 与 Markdown 编辑器 ref
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadTargetParentRef = useRef<string | null>(null);
+  const mdTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const returnTo = fromArchive ? "/posts" + archiveSearch : user ? "/admin" : "/posts";
   const returnState = fromArchive ? { archiveKey } : undefined;
@@ -843,9 +846,91 @@ export function SpaceWorkspacePage() {
     return filterItems(tree);
   }, [tree, treeFilter]);
 
+  const recentDocs = useMemo(() => {
+    const docs: SpaceNodeTreeItem[] = [];
+    const collect = (items: SpaceNodeTreeItem[]) => {
+      for (const item of items) {
+        if (item.kind === "doc") docs.push(item);
+        if (item.children.length > 0) collect(item.children);
+      }
+    };
+    collect(tree);
+    docs.sort((a, b) => {
+      const diff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      return diff !== 0 ? diff : new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+    });
+    return docs.slice(0, 24);
+  }, [tree]);
+
   const handleAddRichAsset = useCallback((ref: AssetRef) => {
     setRichAssets((prev) => (prev.some((a) => a.id === ref.id) ? prev : [...prev, ref]));
   }, []);
+
+  const handleSpaceRichUpload = useCallback(
+    async (file: File) => {
+      if (!space) throw new Error("空间未加载");
+      const res = await uploadSpaceAsset(space.id, file);
+      return { id: res.asset.id, url: res.asset.url };
+    },
+    [space]
+  );
+
+  const insertMarkdownAtCursor = useCallback((snippet: string) => {
+    const el = mdTextareaRef.current;
+    if (!el) {
+      setDraftContent((prev) => (prev ? `${prev}\n${snippet}` : snippet));
+      return;
+    }
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? el.value.length;
+    setDraftContent((prev) => prev.slice(0, start) + snippet + prev.slice(end));
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + snippet.length;
+      el.setSelectionRange(pos, pos);
+    });
+  }, []);
+
+  const uploadMarkdownImages = useCallback(
+    async (files: File[]) => {
+      if (!space || files.length === 0) return;
+      for (const file of files) {
+        try {
+          const res = await uploadSpaceAsset(space.id, file);
+          insertMarkdownAtCursor(`![${file.name}](${res.asset.url})\n`);
+          notify(`已上传「${file.name}」`, "success");
+        } catch (cause) {
+          notify(cause instanceof Error ? cause.message : "上传图片失败", "error");
+        }
+      }
+    },
+    [insertMarkdownAtCursor, notify, space]
+  );
+
+  const handleInsertAssetIntoDoc = useCallback(
+    (assetItem: SpaceAsset) => {
+      if (editorMode === "markdown") {
+        insertMarkdownAtCursor(`![${assetItem.filename}](${assetItem.url})\n`);
+        setImageLibraryOpen(false);
+        notify("已插入图片", "success");
+        return;
+      }
+      if (richEditorRef.current) {
+        insertImageAtCursor(richEditorRef.current, assetItem.url, assetItem.filename);
+        handleAddRichAsset({
+          id: assetItem.id,
+          url: assetItem.url,
+          name: assetItem.filename,
+          mime: assetItem.mimeType,
+          size: assetItem.sizeBytes,
+          createdAt: assetItem.createdAt
+        });
+        setImageLibraryOpen(false);
+        notify("已插入图片", "success");
+      }
+    },
+    [editorMode, handleAddRichAsset, insertMarkdownAtCursor, notify]
+  );
 
   const handleRichImportApplied = useCallback(() => setPendingRichImport(null), []);
   const handleLinkCardSubmit = (payload: { url: string; title: string; description: string }) => {
@@ -948,6 +1033,15 @@ export function SpaceWorkspacePage() {
             placeholder="筛选目录..."
             className="h-9 min-w-0 flex-1 rounded-md border border-border bg-background/60 px-2.5 text-sm outline-none focus:border-accent md:h-8 md:text-xs"
           />
+          <button
+            type="button"
+            onClick={() => setImageLibraryOpen(true)}
+            title="空间图片库"
+            aria-label="空间图片库"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground transition hover:border-accent hover:bg-muted/60 hover:text-foreground md:h-8 md:w-8"
+          >
+            <ImageIcon className="h-4 w-4" />
+          </button>
           {canEdit && (
             <button
               type="button"
@@ -1130,6 +1224,16 @@ export function SpaceWorkspacePage() {
                   </button>
                 )}
 
+                <button
+                  type="button"
+                  onClick={() => setImageLibraryOpen(true)}
+                  title="插入或管理空间图片"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">图片</span>
+                </button>
+
                 <DocumentProperties tags={draftTags} input={tagInput} excerpt={draftExcerpt}
                   onTags={setDraftTags} onInput={setTagInput} onExcerpt={setDraftExcerpt} />
                 <button
@@ -1168,11 +1272,30 @@ export function SpaceWorkspacePage() {
                   }`}
                 >
                   <textarea
+                    ref={mdTextareaRef}
                     autoFocus
                     aria-label="Markdown 正文"
                     value={draftContent}
                     onChange={(e) => setDraftContent(e.target.value)}
-                    placeholder="使用 Markdown 编写正文..."
+                    onPaste={(e) => {
+                      const files = Array.from(e.clipboardData?.files ?? []).filter((f) =>
+                        f.type.startsWith("image/")
+                      );
+                      if (files.length > 0) {
+                        e.preventDefault();
+                        void uploadMarkdownImages(files);
+                      }
+                    }}
+                    onDrop={(e) => {
+                      const files = Array.from(e.dataTransfer?.files ?? []).filter((f) =>
+                        f.type.startsWith("image/")
+                      );
+                      if (files.length > 0) {
+                        e.preventDefault();
+                        void uploadMarkdownImages(files);
+                      }
+                    }}
+                    placeholder="使用 Markdown 编写正文（支持粘贴或拖拽图片直接上传）..."
                     className={`h-full min-h-[420px] w-full resize-none bg-transparent p-4 font-mono text-sm leading-relaxed text-foreground outline-none md:p-6 ${
                       mdPreviewOpen
                         ? "hidden lg:block lg:border-r lg:border-border"
@@ -1203,6 +1326,7 @@ export function SpaceWorkspacePage() {
                       onImportApplied={handleRichImportApplied}
                       assets={richAssets}
                       addAsset={handleAddRichAsset}
+                      uploadFile={handleSpaceRichUpload}
                       notify={notify}
                       setSaveStatus={setRichSaveStatus}
                       title={draftTitle}
@@ -1452,50 +1576,91 @@ export function SpaceWorkspacePage() {
                 </div>
 
                 {canEdit && (
-                  <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
+                  <div className="flex items-center gap-2 sm:shrink-0">
                     <button
                       type="button"
                       onClick={() =>
-                        openCreateDialog({ id: node?.id ?? null, title: node?.title ?? space?.name }, "doc")
+                        openCreateDialog({ id: node?.id ?? null, title: node?.title ?? space?.name })
                       }
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground transition hover:opacity-90"
                     >
                       <PlusIcon className="h-4 w-4" />
-                      新建文档
+                      新建
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        openCreateDialog({ id: node?.id ?? null, title: node?.title ?? space?.name }, "folder")
-                      }
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-xs text-foreground hover:border-accent"
+                      onClick={() => setImageLibraryOpen(true)}
+                      title="空间图片库"
+                      aria-label="空间图片库"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border text-muted-foreground transition hover:border-accent hover:text-foreground"
                     >
-                      <FolderPlusIcon className="h-4 w-4" />
-                      新建文件夹
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => triggerUpload(node?.id ?? null)}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-xs text-foreground hover:border-accent"
-                    >
-                      <UploadSimpleIcon className="h-4 w-4" />
-                      上传文件
+                      <ImageIcon className="h-4 w-4" />
                     </button>
                     {!node && space && (
                       <button
                         type="button"
                         onClick={() => setSpaceSettingsOpen(true)}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-xs text-muted-foreground transition hover:border-accent hover:text-foreground"
+                        title="空间设置"
+                        aria-label="空间设置"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border text-muted-foreground transition hover:border-accent hover:text-foreground"
                       >
                         <GearSixIcon className="h-4 w-4" />
-                        空间设置
                       </button>
                     )}
                   </div>
                 )}
               </div>
 
-              {children.length === 0 ? (
+              {!node ? (
+                <section className="mt-8">
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <h2 className="m-0 text-sm font-medium text-muted-foreground">最近新增文档</h2>
+                    {recentDocs.length > 0 && (
+                      <span className="font-mono text-xs text-muted-foreground">
+                        共 {recentDocs.length} 篇
+                      </span>
+                    )}
+                  </div>
+                  {recentDocs.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">
+                      暂无文档
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {recentDocs.map((item) => {
+                        const relPath =
+                          space && item.path.startsWith(`/${space.slug}/`)
+                            ? item.path.slice(space.slug.length + 2)
+                            : item.path;
+                        const parentDir = relPath.includes("/")
+                          ? relPath.slice(0, relPath.lastIndexOf("/"))
+                          : "根目录";
+                        return (
+                          <Link
+                            key={item.id}
+                            to={buildSpaceDocHref(item.path)}
+                            className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card/50 px-4 py-3.5 transition hover:border-accent"
+                          >
+                            <div className="flex min-w-0 items-center gap-3">
+                              <NodeIcon node={item} />
+                              <div className="min-w-0">
+                                <div className="truncate text-sm font-medium text-foreground">
+                                  {item.title}
+                                </div>
+                                <div className="mt-0.5 flex items-center gap-2 truncate text-[11px] text-muted-foreground">
+                                  <span className="truncate font-mono">{parentDir}</span>
+                                  <span>·</span>
+                                  <span className="shrink-0">{formatPostDate(item.createdAt)}</span>
+                                </div>
+                              </div>
+                            </div>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              ) : children.length === 0 ? (
                 <div className="mt-10 rounded-2xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">
                   空目录
                 </div>
@@ -2050,6 +2215,21 @@ export function SpaceWorkspacePage() {
         }}
         notify={notify}
       />
+
+      {space && (
+        <SpaceImageLibraryDialog
+          open={imageLibraryOpen}
+          spaceId={space.id}
+          spaceName={space.name}
+          canEdit={canEdit}
+          onClose={() => setImageLibraryOpen(false)}
+          onNotify={notify}
+          onInsert={editing ? handleInsertAssetIntoDoc : undefined}
+          onDeleted={() => {
+            void getSpaceTree(space.slug).then((res) => setTree(res.tree)).catch(() => {});
+          }}
+        />
+      )}
 
       <LinkCardDialog
         open={linkCardOpen}

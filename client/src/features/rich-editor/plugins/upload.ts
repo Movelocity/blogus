@@ -22,18 +22,25 @@ function isImageFile(file: File) {
   return file.type.startsWith("image/");
 }
 
+export type CustomUploadHandler = (
+  file: File,
+) => Promise<{ id?: string; url: string; key?: string; bucket?: string }>;
+
 export async function uploadImageOrAttachment(
   file: File,
   notify: (message: string, type?: ToastType) => void,
+  customUpload?: CustomUploadHandler,
 ): Promise<UploadResult | null> {
-  const loggedIn = await refreshSession();
-  if (!loggedIn) {
-    notify("需要登录才能上传", "error");
-    return null;
+  if (!customUpload) {
+    const loggedIn = await refreshSession();
+    if (!loggedIn) {
+      notify("需要登录才能上传", "error");
+      return null;
+    }
   }
 
   try {
-    const { file: uploaded } = await uploadFile(file);
+    const uploaded = customUpload ? await customUpload(file) : (await uploadFile(file)).file;
     const asset = createAssetRef(file, uploaded);
 
     if (isImageFile(file)) {

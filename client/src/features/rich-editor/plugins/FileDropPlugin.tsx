@@ -10,7 +10,7 @@ function isImageFile(file: File) {
 
 export function FileDropPlugin() {
   const [editor] = useLexicalComposerContext();
-  const { notify, addAsset } = useRichEditorContext();
+  const { notify, addAsset, uploadFile } = useRichEditorContext();
 
   useEffect(() => {
     const preventDefault = editor.registerCommand(
@@ -34,7 +34,7 @@ export function FileDropPlugin() {
 
         void (async () => {
           for (const file of files) {
-            const result = await uploadImageOrAttachment(file, notify);
+            const result = await uploadImageOrAttachment(file, notify, uploadFile);
             if (!result) continue;
             insertUploadResult(editor, result, addAsset);
           }
@@ -48,7 +48,7 @@ export function FileDropPlugin() {
       preventDefault();
       drop();
     };
-  }, [addAsset, editor, notify]);
+  }, [addAsset, editor, notify, uploadFile]);
 
   return null;
 }
