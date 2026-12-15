@@ -48,6 +48,14 @@
 - `blogus-cli` 提供面向 Agent 的类文件系统命令集：`space ls/create/set/rm`、`ls`、`tree`（默认去重折叠叶子省上下文，`--full` 展开）、`search`（别名 `find`，跨可读空间搜路径/标题/标签/正文或列出最近修改）、`stat`、`cat`、`mkdir`、`write`、`put`、`get`、`mv`、`rm`、`links`（支持 `--check` 断链巡检，全部命令均支持 `--json`，只读路径参数支持直接传入完整网页 URL 或 `/n/:nodeId` 短链）。
 - 导航与入口约束：顶栏 `Navigation.tsx` 仅保留访客导航（文章 `/posts`、时间线 `/timeline`、笔记 `/notes`），不放「知识库」与「管理」；「管理」入口放页脚 `Footer.tsx` 指向 `/admin`，登录后直接展示知识库名录视图，不向访客暴露公开知识库总览页（`/spaces` 重定向至 `/admin`）。架构细节见 [docs/document-spaces.md](./docs/document-spaces.md)。
 
+## Commit Message Convention
+
+- 所有新 commit message 用中文书写，body 至少五行：说明改了什么、为什么改、如何验证。
+- 标题行使用 `type(scope): summary` 格式（例如 `fix(super-agent): ...`）。
+- 只允许改写尚未推送到远端的 commit。
+- 禁止 force-push，禁止改写远端已存在的 commit；新的本地工作必须在其之上叠加。
+- 判断"未推送"必须以远端真实 tip 为准（例如 `git ls-remote`），不能依赖可能过期的 `origin/<branch>` 引用。
+
 ## 发版流程
 
 - push `main` 不触发部署，只有打 `v*.*.*` tag 才自动部署

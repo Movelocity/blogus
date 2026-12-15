@@ -40,18 +40,19 @@ git diff --cached
 
 **格式**：
 ```
-<type>: <简短描述>
+<type(scope): 简短描述>
 
-<body（可选，仅在变更复杂时添加）>
+<body（至少五行）>
 ```
 
 **规则**：
-- 第一行不超过 72 字符
+- 第一行不超过 72 字符，使用 `type(scope): summary`（scope 可省略）
 - 描述语言与代码/注释风格一致（中文优先，英文变更可用英文）
 - 不加 emoji 前缀
-- 可选 scope（如 `feat(auth):`）
 - **不加 Co-Authored-By 行**
-- body 用中文，列点说明变更细节，解释 **为什么** 而非怎么做
+- body 用中文、至少五行，说明改了什么、为什么改、如何验证
+- 只改写未推送的 commit；禁止 force-push，禁止改写远端已存在的 commit
+- 判断「未推送」以远端真实 tip 为准（如 `git ls-remote`），不依赖可能过期的 `origin/<branch>`
 - type 对照：
 
 | type | 含义 |
