@@ -24,6 +24,11 @@ export interface DeleteNodeResult {
   deletedObjectKeys: string[];
 }
 
+export interface ReplaceNodeAssetResult {
+  node: SpaceNode;
+  deletedObjectKeys: string[];
+}
+
 export interface ResolvedNodePath {
   node: SpaceNode;
   ancestors: SpaceNode[];
@@ -42,6 +47,10 @@ export interface SpaceNodeRepository {
   ): Promise<ResolvedNodePath | null>;
   createNode(input: CreateNodeInput, userId?: string): Promise<SpaceNode>;
   updateNode(id: string, input: UpdateNodeInput): Promise<SpaceNode | null>;
+  replaceNodeAsset(
+    id: string,
+    input: { assetId: string; title?: string }
+  ): Promise<ReplaceNodeAssetResult | null>;
   deleteNode(id: string, options?: { recursive?: boolean }): Promise<DeleteNodeResult>;
 }
 
@@ -710,6 +719,58 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
     });
 
     return this.getNodeById(id);
+  }
+
+  async replaceNodeAsset(
+    id: string,
+    input: { assetId: string; title?: string }
+  ): Promise<ReplaceNodeAssetResult | null> {
+    const existing = await this.getNodeById(id);
+    if (!existing) {
+      return null;
+    }
+    if (existing.kind !== "asset") {
+      throw Object.assign(new Error("Target path exists and is not an asset"), { statusCode: 409 });
+    }
+
+    const nextTitle = input.title !== undefined && input.title.trim() ? input.title.trim() : existing.title;
+    const deletedObjectKeys: string[] = [];
+
+    await this.db.transaction(async (tx) => {
+      // 先将 space_nodes.asset_id 指向新资产再清理旧记录，避免 assetId 外键 onDelete: "cascade" 误删节点
+      await tx
+        .update(spaceNodes)
+        .set({
+          assetId: input.assetId,
+          title: nextTitle,
+          updatedAt: new Date()
+        })
+        .where(eq(spaceNodes.id, id));
+
+      if (existing.assetId && existing.assetId !== input.assetId) {
+        const refRows = await tx
+          .select({ assetId: documentAssets.assetId })
+          .from(documentAssets)
+          .where(eq(documentAssets.assetId, existing.assetId))
+          .limit(1);
+
+        if (refRows.length === 0) {
+          const [oldAsset] = await tx
+            .delete(assets)
+            .where(eq(assets.id, existing.assetId))
+            .returning({ objectKey: assets.objectKey });
+          if (oldAsset) {
+            deletedObjectKeys.push(oldAsset.objectKey);
+          }
+        }
+      }
+    });
+
+    const updated = await this.getNodeById(id);
+    if (!updated) {
+      throw new Error("Failed to reload updated asset node");
+    }
+    return { node: updated, deletedObjectKeys };
   }
 
   async deleteNode(id: string, options: { recursive?: boolean } = {}): Promise<DeleteNodeResult> {

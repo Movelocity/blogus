@@ -54,7 +54,7 @@ blogus-cli stat /blog/hello                                          # 查看节
 blogus-cli mkdir -p /eng/backend/api                                 # 创建目录节点
 blogus-cli write /eng/backend/api/auth.md -f ./auth.md -t "鉴权设计" -p
 blogus-cli cat /eng/backend/api/auth.md --frontmatter                # 读取文档 Markdown 原文
-blogus-cli put ./arch.png /eng/backend/api/arch.png -p               # 上传图片/文件并挂载到空间目录
+blogus-cli put ./arch.png /eng/backend/api/arch.png -p               # 上传图片/文件并挂载到空间目录（加 --overwrite 可原地覆盖已有资产）
 blogus-cli get /eng/backend/api/arch.png ./downloaded.png            # 下载文档或受控资产到本地
 blogus-cli mv /eng/backend/api/auth.md /blog/auth.md                 # 重命名、调层级或跨空间移动
 blogus-cli rm /eng/backend -r                                        # 递归删除节点及其子树

@@ -1,5 +1,6 @@
 import type { FsEntry, FsTreeNode, Space, SpaceNode, SpaceNodeTreeItem } from "@blogus/shared";
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
+import type { Readable } from "node:stream";
 import { sendApiError } from "../http/errors.js";
 import { buildSpaceDocSearchMeta, type SearchDocumentsScopeSpace } from "../lib/doc-search.js";
 import { DrizzleAssetRepository, type AssetRepository } from "../repositories/assets.js";
@@ -684,8 +685,43 @@ export function createFsRoutes(
       };
     });
 
-    // POST /api/fs/put?path=/<space>/...&parents=true (or ?parentPath=/<space>/...)
-    app.post<{ Querystring: { path?: string; parentPath?: string; parents?: string; title?: string } }>(
+    async function storeUploadedAsset(options: {
+      spaceId: string;
+      filename: string;
+      mimetype: string;
+      stream: Readable;
+      userId: string;
+    }) {
+      const stored = await app.storage.putFile({
+        filename: options.filename,
+        contentType: options.mimetype,
+        stream: options.stream,
+        prefix: "spaces"
+      });
+
+      return repos.assets.createAsset({
+        spaceId: options.spaceId,
+        storageDriver: stored.driver,
+        bucket: stored.bucket,
+        objectKey: stored.key,
+        filename: options.filename,
+        mimeType: options.mimetype || "application/octet-stream",
+        sizeBytes: stored.sizeBytes,
+        sha256: stored.sha256,
+        createdBy: options.userId
+      });
+    }
+
+    // POST /api/fs/put?path=/<space>/...&parents=true&overwrite=true (or ?parentPath=/<space>/...)
+    app.post<{
+      Querystring: {
+        path?: string;
+        parentPath?: string;
+        parents?: string;
+        title?: string;
+        overwrite?: string;
+      };
+    }>(
       "/put",
       { preHandler: app.authenticate },
       async (request, reply) => {
@@ -693,7 +729,12 @@ export function createFsRoutes(
           return sendApiError(reply, 400, "missing_path", "Query parameter path or parentPath is required");
         }
 
+        const overwrite = request.query.overwrite === "true";
+
         if (request.query.parentPath) {
+          if (overwrite) {
+            return sendApiError(reply, 400, "invalid_query", "overwrite cannot be combined with parentPath");
+          }
           const parentSegs = splitFsPath(request.query.parentPath);
           if (parentSegs.length < 1) {
             return sendApiError(reply, 400, "invalid_path", "Specify /<space> or /<space>/<parent-path>");
@@ -719,23 +760,12 @@ export function createFsRoutes(
             request.query.parents === "true"
           );
 
-          const stored = await app.storage.putFile({
-            filename: file.filename || "asset",
-            contentType: file.mimetype,
-            stream: file.file,
-            prefix: "spaces"
-          });
-
-          const asset = await repos.assets.createAsset({
+          const asset = await storeUploadedAsset({
             spaceId: space.id,
-            storageDriver: stored.driver,
-            bucket: stored.bucket,
-            objectKey: stored.key,
             filename: file.filename || "asset",
-            mimeType: file.mimetype || "application/octet-stream",
-            sizeBytes: stored.sizeBytes,
-            sha256: stored.sha256,
-            createdBy: request.currentUser!.id
+            mimetype: file.mimetype,
+            stream: file.file,
+            userId: request.currentUser!.id
           });
 
           const node = await repos.nodes.createNode(
@@ -751,7 +781,7 @@ export function createFsRoutes(
 
           const createdPath = await getNodeVirtualPath(space, node.id);
           reply.code(201);
-          return { path: createdPath, node, asset };
+          return { path: createdPath, node, asset, overwritten: false };
         }
 
         const segments = splitFsPath(request.query.path!);
@@ -768,11 +798,6 @@ export function createFsRoutes(
           return sendApiError(reply, 403, "forbidden", "You do not have permission to upload to this space");
         }
 
-        const file = await request.file();
-        if (!file) {
-          return sendApiError(reply, 400, "missing_file", "Missing multipart file field");
-        }
-
         const leafName = normalizeNodeName(rest[rest.length - 1]);
         if (!leafName) {
           return sendApiError(reply, 400, "invalid_name", "Invalid file name");
@@ -780,7 +805,47 @@ export function createFsRoutes(
 
         const existing = await repos.nodes.resolvePathInSpace(space.id, space.slug, rest);
         if (existing) {
-          return sendApiError(reply, 409, "already_exists", `Path already exists: ${existing.path}`);
+          if (!overwrite) {
+            return sendApiError(reply, 409, "already_exists", `Path already exists: ${existing.path}`);
+          }
+          if (existing.node.kind !== "asset") {
+            return sendApiError(reply, 409, "not_an_asset", `Path exists and is not an asset: ${existing.path}`);
+          }
+        }
+
+        const file = await request.file();
+        if (!file) {
+          return sendApiError(reply, 400, "missing_file", "Missing multipart file field");
+        }
+
+        if (existing) {
+          const asset = await storeUploadedAsset({
+            spaceId: space.id,
+            filename: file.filename || leafName,
+            mimetype: file.mimetype,
+            stream: file.file,
+            userId: request.currentUser!.id
+          });
+
+          const replaced = await repos.nodes.replaceNodeAsset(existing.node.id, {
+            assetId: asset.id,
+            title: request.query.title?.trim() || undefined
+          });
+          if (!replaced) {
+            await app.storage.deleteFile(asset.objectKey);
+            return sendApiError(reply, 404, "not_found", `Node not found: ${existing.path}`);
+          }
+
+          for (const key of replaced.deletedObjectKeys) {
+            await app.storage.deleteFile(key);
+          }
+
+          return {
+            path: existing.path,
+            node: replaced.node,
+            asset,
+            overwritten: true
+          };
         }
 
         const parentSegments = rest.slice(0, -1);
@@ -791,23 +856,12 @@ export function createFsRoutes(
           request.query.parents === "true"
         );
 
-        const stored = await app.storage.putFile({
-          filename: file.filename || leafName,
-          contentType: file.mimetype,
-          stream: file.file,
-          prefix: "spaces"
-        });
-
-        const asset = await repos.assets.createAsset({
+        const asset = await storeUploadedAsset({
           spaceId: space.id,
-          storageDriver: stored.driver,
-          bucket: stored.bucket,
-          objectKey: stored.key,
           filename: file.filename || leafName,
-          mimeType: file.mimetype || "application/octet-stream",
-          sizeBytes: stored.sizeBytes,
-          sha256: stored.sha256,
-          createdBy: request.currentUser!.id
+          mimetype: file.mimetype,
+          stream: file.file,
+          userId: request.currentUser!.id
         });
 
         const node = await repos.nodes.createNode(
@@ -827,7 +881,8 @@ export function createFsRoutes(
         return {
           path: createdPath,
           node,
-          asset
+          asset,
+          overwritten: false
         };
       }
     );

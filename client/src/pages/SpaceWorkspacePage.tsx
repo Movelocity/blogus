@@ -120,6 +120,53 @@ function flattenContainerNodes(
   return out;
 }
 
+const ASCII_SAFE_SLUG_PATTERN = /^[a-zA-Z0-9._-]+$/;
+
+function collectSiblingNames(
+  items: SpaceNodeTreeItem[],
+  targetId: string,
+  parentId: string | null
+): Set<string> {
+  if (parentId === null) {
+    return new Set(items.filter((item) => item.id !== targetId).map((item) => item.name));
+  }
+  const stack = [...items];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (cur.id === parentId) {
+      return new Set(cur.children.filter((child) => child.id !== targetId).map((child) => child.name));
+    }
+    for (const child of cur.children) {
+      stack.push(child);
+    }
+  }
+  return new Set();
+}
+
+function validateNodeSlug(
+  rawSlug: string,
+  originalSlug: string,
+  siblingNames: Set<string>
+): { ok: true; value: string; changed: boolean } | { ok: false; error: string } {
+  const trimmed = rawSlug.trim();
+  if (!trimmed) {
+    return { ok: false, error: "路径标识不能为空" };
+  }
+  if (trimmed === originalSlug) {
+    return { ok: true, value: trimmed, changed: false };
+  }
+  if (trimmed.length > 160) {
+    return { ok: false, error: "路径标识最多 160 个字符" };
+  }
+  if (trimmed === "." || trimmed === ".." || !ASCII_SAFE_SLUG_PATTERN.test(trimmed)) {
+    return { ok: false, error: "仅支持英文字母、数字、点（.）、下划线（_）和连字符（-）" };
+  }
+  if (siblingNames.has(trimmed)) {
+    return { ok: false, error: `同级目录已存在路径标识 "${trimmed}"，请更换其他名称` };
+  }
+  return { ok: true, value: trimmed, changed: true };
+}
+
 function NodeIcon({ node }: { node: Pick<SpaceNode, "kind" | "assetMimeType" | "icon"> }) {
   if (node.icon) return <span className="text-sm leading-none">{node.icon}</span>;
   if (node.kind === "folder") return <FolderIcon className="h-4 w-4 shrink-0 text-amber-500/90" />;
@@ -289,6 +336,7 @@ export function SpaceWorkspacePage() {
     node: SpaceNodeTreeItem;
     mode: "menu" | "rename" | "relocate" | "move";
     renameValue: string;
+    slugValue: string;
     submitting?: boolean;
   } | null>(null);
 
@@ -625,27 +673,92 @@ export function SpaceWorkspacePage() {
     }
   };
 
+  const renameValidation = useMemo(() => {
+    if (!actionDialog || actionDialog.mode !== "rename") return null;
+    const siblingNames = collectSiblingNames(
+      tree,
+      actionDialog.node.id,
+      actionDialog.node.parentId ?? null
+    );
+    return validateNodeSlug(actionDialog.slugValue, actionDialog.node.name, siblingNames);
+  }, [actionDialog, tree]);
+
   const handleSubmitRename = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!actionDialog) return;
+    if (!actionDialog || !space) return;
+    const targetNode = actionDialog.node;
     const nextTitle = actionDialog.renameValue.trim();
     if (!nextTitle) {
       notify("名称不能为空", "error");
       return;
     }
-    if (nextTitle === actionDialog.node.title) {
+
+    const localSiblings = collectSiblingNames(tree, targetNode.id, targetNode.parentId ?? null);
+    const slugCheck = validateNodeSlug(actionDialog.slugValue, targetNode.name, localSiblings);
+    if (!slugCheck.ok) {
+      notify(slugCheck.error, "error");
+      return;
+    }
+
+    const titleChanged = nextTitle !== targetNode.title;
+    if (!titleChanged && !slugCheck.changed) {
       setActionDialog(null);
       return;
     }
+
     setActionDialog((prev) => (prev ? { ...prev, submitting: true } : null));
     try {
-      await updateSpaceNode(actionDialog.node.id, { title: nextTitle });
+      // 保存前先拉取最新目录树做一次远端查重，降低多端/CLI 并发改名冲突概率
+      if (slugCheck.changed) {
+        const latestTreeRes = await getSpaceTree(space.slug);
+        const latestSiblings = collectSiblingNames(
+          latestTreeRes.tree,
+          targetNode.id,
+          targetNode.parentId ?? null
+        );
+        const latestCheck = validateNodeSlug(slugCheck.value, targetNode.name, latestSiblings);
+        if (!latestCheck.ok) {
+          setTree(latestTreeRes.tree);
+          setActionDialog((prev) => (prev ? { ...prev, submitting: false } : null));
+          notify(latestCheck.error, "error");
+          return;
+        }
+      }
+
+      const payload: { title?: string; name?: string } = {};
+      if (titleChanged) payload.title = nextTitle;
+      if (slugCheck.changed) payload.name = slugCheck.value;
+
+      const res = await updateSpaceNode(targetNode.id, payload);
       setActionDialog(null);
-      await loadWorkspace();
       notify("已重命名", "success");
+
+      const isViewingRenamedSubtree =
+        slugCheck.changed &&
+        (currentPath === targetNode.path || currentPath.startsWith(`${targetNode.path}/`));
+
+      if (isViewingRenamedSubtree) {
+        const subSuffix = currentPath.slice(targetNode.path.length);
+        const suffixToStrip = `/${targetNode.name}`;
+        const basePath = targetNode.path.endsWith(suffixToStrip)
+          ? targetNode.path.slice(0, -suffixToStrip.length)
+          : `/${space.slug}`;
+        const nextPath = `${basePath}/${res.node.name}${subSuffix}`;
+        const search = isFullscreen ? "?fullscreen=1" : "";
+        navigate(`${buildSpaceDocHref(nextPath)}${search}`, { replace: true });
+      } else {
+        await loadWorkspace();
+      }
     } catch (cause) {
       setActionDialog((prev) => (prev ? { ...prev, submitting: false } : null));
-      notify(cause instanceof Error ? cause.message : "重命名失败", "error");
+      if (slugCheck.changed) {
+        void getSpaceTree(space.slug).then((res) => setTree(res.tree)).catch(() => {});
+      }
+      const message = cause instanceof Error ? cause.message : "重命名失败";
+      notify(
+        /already exists/i.test(message) ? "同级目录已存在相同路径标识，请更换后重试" : message,
+        "error"
+      );
     }
   };
 
@@ -1075,7 +1188,7 @@ export function SpaceWorkspacePage() {
               onSelectNode={closeMobileSidebar}
               onOpenCreate={(parent) => openCreateDialog(parent)}
               onOpenActions={(item) =>
-                setActionDialog({ node: item, mode: "menu", renameValue: item.title })
+                setActionDialog({ node: item, mode: "menu", renameValue: item.title, slugValue: item.name })
               }
             />
           )}
@@ -1895,7 +2008,16 @@ export function SpaceWorkspacePage() {
                 <button
                   type="button"
                   onClick={() =>
-                    setActionDialog((prev) => (prev ? { ...prev, mode: "rename" } : null))
+                    setActionDialog((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            mode: "rename",
+                            renameValue: prev.node.title,
+                            slugValue: prev.node.name
+                          }
+                        : null
+                    )
                   }
                   className="flex h-11 items-center gap-3 rounded-xl border border-border bg-card/50 px-3.5 text-sm text-foreground transition hover:border-accent hover:bg-muted/40"
                 >
@@ -2158,16 +2280,61 @@ export function SpaceWorkspacePage() {
               </form>
             ) : (
               <form onSubmit={(e) => void handleSubmitRename(e)} className="space-y-4">
-                <input
-                  autoFocus
-                  type="text"
-                  value={actionDialog.renameValue}
-                  onChange={(e) =>
-                    setActionDialog((prev) => (prev ? { ...prev, renameValue: e.target.value } : null))
-                  }
-                  placeholder="请输入新名称..."
-                  className="h-11 w-full rounded-xl border border-border bg-background px-3.5 text-base text-foreground outline-none focus:border-accent sm:text-sm"
-                />
+                <div>
+                  <label
+                    htmlFor="rename-node-title"
+                    className="mb-1.5 block text-xs font-medium text-muted-foreground"
+                  >
+                    显示名称
+                  </label>
+                  <input
+                    id="rename-node-title"
+                    autoFocus
+                    type="text"
+                    value={actionDialog.renameValue}
+                    onChange={(e) =>
+                      setActionDialog((prev) => (prev ? { ...prev, renameValue: e.target.value } : null))
+                    }
+                    placeholder="请输入显示名称..."
+                    className="h-11 w-full rounded-xl border border-border bg-background px-3.5 text-base text-foreground outline-none focus:border-accent sm:text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="rename-node-slug"
+                    className="mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground"
+                  >
+                    <span>路径标识（Slug）</span>
+                    <span className="truncate font-mono text-[11px] font-normal">
+                      {(actionDialog.node.path.endsWith(`/${actionDialog.node.name}`)
+                        ? actionDialog.node.path.slice(0, -actionDialog.node.name.length)
+                        : `/${space?.slug ?? ""}/`) + (actionDialog.slugValue.trim() || actionDialog.node.name)}
+                    </span>
+                  </label>
+                  <input
+                    id="rename-node-slug"
+                    type="text"
+                    value={actionDialog.slugValue}
+                    onChange={(e) =>
+                      setActionDialog((prev) => (prev ? { ...prev, slugValue: e.target.value } : null))
+                    }
+                    placeholder="例如：wave-dash 或 cli-guide-2026"
+                    className={`h-11 w-full rounded-xl border bg-background px-3.5 font-mono text-base text-foreground outline-none sm:text-sm ${
+                      renameValidation && !renameValidation.ok
+                        ? "border-destructive focus:border-destructive"
+                        : "border-border focus:border-accent"
+                    }`}
+                  />
+                  {renameValidation && !renameValidation.ok ? (
+                    <p className="m-0 mt-1.5 text-xs text-destructive">{renameValidation.error}</p>
+                  ) : (
+                    <p className="m-0 mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+                      可选修改为英文、数字、点、下划线或连字符。保存时会自动查重；站内链接自动同步，已分享外链路径会变化。
+                    </p>
+                  )}
+                </div>
+
                 <div className="flex items-center justify-end gap-2">
                   <button
                     type="button"
@@ -2179,7 +2346,11 @@ export function SpaceWorkspacePage() {
                   </button>
                   <button
                     type="submit"
-                    disabled={actionDialog.submitting || !actionDialog.renameValue.trim()}
+                    disabled={
+                      actionDialog.submitting ||
+                      !actionDialog.renameValue.trim() ||
+                      Boolean(renameValidation && !renameValidation.ok)
+                    }
                     className="h-10 rounded-xl bg-primary px-5 text-xs font-medium text-primary-foreground disabled:opacity-50"
                   >
                     {actionDialog.submitting ? "保存中..." : "保存"}

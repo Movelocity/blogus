@@ -38,7 +38,12 @@ import type { AssetRepository, CreateAssetRecordInput } from "../repositories/as
 import { buildAssetRawUrl } from "../repositories/assets.js";
 import type { DocumentRepository, ListPublicDocumentsOptions } from "../repositories/documents.js";
 import type { NodeLinkRepository } from "../repositories/node-links.js";
-import type { DeleteNodeResult, ResolvedNodePath, SpaceNodeRepository } from "../repositories/space-nodes.js";
+import type {
+  DeleteNodeResult,
+  ReplaceNodeAssetResult,
+  ResolvedNodePath,
+  SpaceNodeRepository
+} from "../repositories/space-nodes.js";
 import { buildNodePathMap, normalizeNodeName } from "../repositories/space-nodes.js";
 import type { SpaceRepository } from "../repositories/spaces.js";
 import { canReadSpace, normalizeSpaceSlug } from "../repositories/spaces.js";
@@ -300,6 +305,21 @@ class InMemorySpaceStore
     const movingSpace = targetSpaceId !== existing.spaceId;
     const targetParentId = input.parentId === undefined ? (movingSpace ? null : existing.parentId) : input.parentId;
     const targetName = input.name !== undefined ? normalizeNodeName(input.name) : existing.name;
+    if (input.name !== undefined && !targetName) {
+      throw Object.assign(new Error("Invalid node name"), { statusCode: 400 });
+    }
+    if (input.name !== undefined && (targetName !== existing.name || movingSpace || targetParentId !== existing.parentId)) {
+      const dup = Array.from(this.nodes.values()).some(
+        (n) =>
+          n.id !== id &&
+          n.spaceId === targetSpaceId &&
+          (n.parentId ?? null) === targetParentId &&
+          n.name === targetName
+      );
+      if (dup) {
+        throw Object.assign(new Error(`Node name already exists in parent: ${targetName}`), { statusCode: 409 });
+      }
+    }
     const pathChanging = movingSpace || targetParentId !== existing.parentId || targetName !== existing.name;
 
     const oldIdx = this.buildAllPathIndex();
@@ -412,6 +432,36 @@ class InMemorySpaceStore
     }
 
     return this.getNodeById(id);
+  }
+
+  async replaceNodeAsset(
+    id: string,
+    input: { assetId: string; title?: string }
+  ): Promise<ReplaceNodeAssetResult | null> {
+    const existing = this.nodes.get(id);
+    if (!existing) return null;
+    if (existing.kind !== "asset") {
+      throw Object.assign(new Error("Target path exists and is not an asset"), { statusCode: 409 });
+    }
+
+    const deletedObjectKeys: string[] = [];
+    if (existing.assetId && existing.assetId !== input.assetId) {
+      const oldAsset = this.assets.get(existing.assetId);
+      if (oldAsset) {
+        deletedObjectKeys.push(oldAsset.objectKey);
+        this.assets.delete(existing.assetId);
+      }
+    }
+
+    const nextTitle = input.title !== undefined && input.title.trim() ? input.title.trim() : existing.title;
+    const updated: SpaceNode = {
+      ...existing,
+      assetId: input.assetId,
+      title: nextTitle,
+      updatedAt: new Date().toISOString()
+    };
+    this.nodes.set(id, updated);
+    return { node: (await this.getNodeById(id))!, deletedObjectKeys };
   }
 
   async deleteNode(id: string, options: { recursive?: boolean } = {}): Promise<DeleteNodeResult> {
@@ -1458,6 +1508,177 @@ test("GET /api/fs/search searches across readable spaces by path, ancestor title
   });
   assert.equal(recentTopics.statusCode, 200);
   assert.equal(recentTopics.json().hits.length, 1);
+
+  await app.close();
+});
+
+test("POST /api/fs/put supports overwrite=true in-place asset replacement while rejecting conflicts and non-assets", async () => {
+  const store = new InMemorySpaceStore();
+  const app = await createTestApp(store);
+
+  await app.inject({
+    method: "POST",
+    url: "/api/spaces",
+    headers: { authorization: "Bearer owner" },
+    payload: { slug: "blog", name: "Blog", visibility: "public" }
+  });
+
+  await app.inject({
+    method: "PUT",
+    url: "/api/fs/write",
+    headers: { authorization: "Bearer owner" },
+    payload: { path: "/blog/games/readme.md", title: "Readme", content: "# Readme", parents: true }
+  });
+
+  const makeUploadPayload = (filename: string, body: string) => {
+    const boundary = "----BlogusPutTestBoundary";
+    return {
+      headers: {
+        authorization: "Bearer owner",
+        "content-type": `multipart/form-data; boundary=${boundary}`
+      },
+      payload:
+        `--${boundary}\r\n` +
+        `Content-Disposition: form-data; name="file"; filename="${filename}"\r\n` +
+        `Content-Type: application/octet-stream\r\n\r\n` +
+        `${body}\r\n` +
+        `--${boundary}--\r\n`
+    };
+  };
+
+  // 1. Initial upload with overwrite=true creates new asset node (upsert)
+  const v1 = makeUploadPayload("index.html", "<h1>v1</h1>");
+  const createRes = await app.inject({
+    method: "POST",
+    url: `/api/fs/put?path=${encodeURIComponent("/blog/games/wave-dash")}&title=${encodeURIComponent("Wave Dash v1")}&overwrite=true`,
+    headers: v1.headers,
+    payload: v1.payload
+  });
+  assert.equal(createRes.statusCode, 201);
+  const created = createRes.json();
+  assert.equal(created.overwritten, false);
+  assert.equal(created.path, "/blog/games/wave-dash");
+  const originalNodeId = created.node.id as string;
+  const firstAsset = created.asset as SpaceAsset;
+  assert.equal(store.blobs.has(firstAsset.objectKey), true);
+
+  // 2. Uploading to the same path without overwrite=true returns 409
+  const dup = makeUploadPayload("index.html", "<h1>v2</h1>");
+  const conflictRes = await app.inject({
+    method: "POST",
+    url: `/api/fs/put?path=${encodeURIComponent("/blog/games/wave-dash")}`,
+    headers: dup.headers,
+    payload: dup.payload
+  });
+  assert.equal(conflictRes.statusCode, 409);
+
+  // 3. Uploading with overwrite=true preserves nodeId/path, swaps assetId, updates title, and removes old blob
+  const v2 = makeUploadPayload("index.html", "<h1>v2</h1>");
+  const overwriteRes = await app.inject({
+    method: "POST",
+    url: `/api/fs/put?path=${encodeURIComponent("/blog/games/wave-dash")}&title=${encodeURIComponent("Wave Dash v2")}&overwrite=true`,
+    headers: v2.headers,
+    payload: v2.payload
+  });
+  assert.equal(overwriteRes.statusCode, 200);
+  const overwritten = overwriteRes.json();
+  assert.equal(overwritten.overwritten, true);
+  assert.equal(overwritten.path, "/blog/games/wave-dash");
+  assert.equal(overwritten.node.id, originalNodeId);
+  assert.equal(overwritten.node.title, "Wave Dash v2");
+  assert.notEqual(overwritten.asset.id, firstAsset.id);
+  assert.equal(store.blobs.has(firstAsset.objectKey), false);
+  assert.equal(store.blobs.has(overwritten.asset.objectKey), true);
+
+  // Raw endpoint serves new content and removes old asset
+  const oldRawRes = await app.inject({ method: "GET", url: firstAsset.url });
+  assert.equal(oldRawRes.statusCode, 404);
+  const newRawRes = await app.inject({ method: "GET", url: overwritten.asset.url });
+  assert.equal(newRawRes.statusCode, 200);
+  assert.equal(newRawRes.body, "<h1>v2</h1>");
+
+  // 4. Overwriting a doc or folder node is rejected with 409
+  const docUpload = makeUploadPayload("index.html", "<h1>hack</h1>");
+  const docConflict = await app.inject({
+    method: "POST",
+    url: `/api/fs/put?path=${encodeURIComponent("/blog/games/readme.md")}&overwrite=true`,
+    headers: docUpload.headers,
+    payload: docUpload.payload
+  });
+  assert.equal(docConflict.statusCode, 409);
+
+  const folderConflict = await app.inject({
+    method: "POST",
+    url: `/api/fs/put?path=${encodeURIComponent("/blog/games")}&overwrite=true`,
+    headers: docUpload.headers,
+    payload: docUpload.payload
+  });
+  assert.equal(folderConflict.statusCode, 409);
+
+  // 5. parentPath + overwrite=true is rejected with 400
+  const invalidCombo = await app.inject({
+    method: "POST",
+    url: `/api/fs/put?parentPath=${encodeURIComponent("/blog/games")}&overwrite=true`,
+    headers: docUpload.headers,
+    payload: docUpload.payload
+  });
+  assert.equal(invalidCombo.statusCode, 400);
+
+  await app.close();
+});
+
+test("PATCH /api/nodes/:id supports semantic ASCII slug renaming and rejects sibling name conflicts", async () => {
+  const store = new InMemorySpaceStore();
+  const app = await createTestApp(store);
+
+  await app.inject({
+    method: "POST",
+    url: "/api/spaces",
+    headers: { authorization: "Bearer owner" },
+    payload: { slug: "blog", name: "Blog", visibility: "public" }
+  });
+
+  const folderA = await app.inject({
+    method: "PUT",
+    url: "/api/fs/write",
+    headers: { authorization: "Bearer owner" },
+    payload: { path: "/blog/a1b2c3/doc-one", title: "Doc One", content: "# One", parents: true }
+  });
+  const docOneNodeId = folderA.json().node.id as string;
+
+  const docTwo = await app.inject({
+    method: "PUT",
+    url: "/api/fs/write",
+    headers: { authorization: "Bearer owner" },
+    payload: { path: "/blog/a1b2c3/existing-slug", title: "Doc Two", content: "# Two" }
+  });
+  assert.equal(docTwo.statusCode, 201);
+
+  // Conflict with sibling name returns 409
+  const conflictRes = await app.inject({
+    method: "PATCH",
+    url: `/api/nodes/${docOneNodeId}`,
+    headers: { authorization: "Bearer owner" },
+    payload: { name: "existing-slug" }
+  });
+  assert.equal(conflictRes.statusCode, 409);
+
+  // Renaming to a unique semantic slug succeeds
+  const renameRes = await app.inject({
+    method: "PATCH",
+    url: `/api/nodes/${docOneNodeId}`,
+    headers: { authorization: "Bearer owner" },
+    payload: { name: "guide-2026", title: "Guide 2026" }
+  });
+  assert.equal(renameRes.statusCode, 200);
+  assert.equal(renameRes.json().node.name, "guide-2026");
+  assert.equal(renameRes.json().node.title, "Guide 2026");
+
+  // New semantic path resolves while old path is gone
+  const newResolve = await app.inject({ method: "GET", url: "/api/spaces/blog/resolve?path=/a1b2c3/guide-2026" });
+  assert.equal(newResolve.statusCode, 200);
+  const oldResolve = await app.inject({ method: "GET", url: "/api/spaces/blog/resolve?path=/a1b2c3/doc-one" });
+  assert.equal(oldResolve.statusCode, 404);
 
   await app.close();
 });

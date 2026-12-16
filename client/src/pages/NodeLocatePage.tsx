@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { buildSpaceDocHref, locateSpaceNode } from "../lib/spaces-api";
 
 export function NodeLocatePage() {
   const { nodeId } = useParams<{ nodeId: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
 
@@ -16,7 +17,9 @@ export function NodeLocatePage() {
     locateSpaceNode(nodeId)
       .then((res) => {
         if (!cancelled) {
-          navigate(buildSpaceDocHref(res.path, res.spaceSlug), { replace: true });
+          navigate(`${buildSpaceDocHref(res.path, res.spaceSlug)}${location.search}${location.hash}`, {
+            replace: true
+          });
         }
       })
       .catch((cause: unknown) => {
@@ -27,7 +30,7 @@ export function NodeLocatePage() {
     return () => {
       cancelled = true;
     };
-  }, [nodeId, navigate]);
+  }, [nodeId, location.search, location.hash, navigate]);
 
   if (error) {
     return (

@@ -388,15 +388,19 @@ export function registerFsCommands(program: Command) {
     .option("--in <parentPath>", "Parent directory path; server generates a 6-char base36 asset slug")
     .option("-t, --title <title>", "Display title")
     .option("-p, --parents", "Create missing parent folders automatically")
+    .option("--overwrite", "Overwrite an existing asset node at <remotePath> in place")
     .option("--json", "Output raw JSON")
     .action(
       async (
         localFile: string,
         rawRemotePath: string | undefined,
-        options: { in?: string; title?: string; parents?: boolean; json?: boolean }
+        options: { in?: string; title?: string; parents?: boolean; overwrite?: boolean; json?: boolean }
       ) => {
         if (!rawRemotePath && !options.in) {
           throw new Error("Specify <remotePath> or --in <parentPath>");
+        }
+        if (options.in && options.overwrite) {
+          throw new Error("--overwrite requires an explicit <remotePath> and cannot be used with --in");
         }
         const buffer = await readFile(localFile);
         const filename = basename(localFile);
@@ -405,15 +409,20 @@ export function registerFsCommands(program: Command) {
         const form = new FormData();
         form.append("file", new Blob([new Uint8Array(buffer)], { type: mimeType }), filename);
 
+        const targetPath = options.in
+          ? normalizeWritePath(options.in)
+          : options.overwrite
+            ? await resolveCliTarget(rawRemotePath!)
+            : normalizeWritePath(rawRemotePath!);
+
         const qs = new URLSearchParams(
-          options.in
-            ? { parentPath: normalizeWritePath(options.in) }
-            : { path: normalizeWritePath(rawRemotePath!) }
+          options.in ? { parentPath: targetPath } : { path: targetPath }
         );
         if (options.parents) qs.set("parents", "true");
         if (options.title) qs.set("title", options.title);
+        if (options.overwrite) qs.set("overwrite", "true");
 
-        const result = await apiRequest<{ path: string; node: SpaceNode; asset: SpaceAsset }>(
+        const result = await apiRequest<{ path: string; node: SpaceNode; asset: SpaceAsset; overwritten?: boolean }>(
           `/api/fs/put?${qs}`,
           {
             method: "POST",
