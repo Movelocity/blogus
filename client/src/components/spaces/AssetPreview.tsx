@@ -269,6 +269,11 @@ export function AssetPreview({
     }
   }, [spec.kind, text]);
 
+  const sandboxedHtml = useMemo(
+    () => (spec.kind === "html" && text !== null ? prepareSandboxedHtmlSrcDoc(text) : ""),
+    [spec.kind, text]
+  );
+
   const handleCopyContent = async () => {
     if (text === null) return;
     const ok = await copyText(text);
@@ -341,11 +346,6 @@ export function AssetPreview({
       </div>
     );
   }
-
-  const sandboxedHtml = useMemo(
-    () => (spec.kind === "html" && text !== null ? prepareSandboxedHtmlSrcDoc(text) : ""),
-    [spec.kind, text]
-  );
 
   if (fullscreen && spec.kind === "html") {
     return (
