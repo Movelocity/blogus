@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { basename, extname } from "node:path";
+import { basename } from "node:path";
 import type {
   DocumentLinksSummary,
   FsBrokenLinkEntry,
@@ -12,31 +12,11 @@ import type {
 } from "@blogus/shared";
 import type { Command } from "commander";
 import { compactHitTitle, formatTreeLines } from "../lib/format-tree.js";
+import { parseMarkdownFrontmatter } from "../lib/frontmatter.js";
 import { apiFetchRaw, apiRequest } from "../lib/http.js";
+import { prepareUploadPayload } from "../lib/image-compress.js";
+import { isImageFile } from "../lib/mime.js";
 import { parseCliTargetInput, resolveCliTarget } from "../lib/target.js";
-
-const MIME_BY_EXT: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".svg": "image/svg+xml",
-  ".avif": "image/avif",
-  ".pdf": "application/pdf",
-  ".md": "text/markdown",
-  ".txt": "text/plain",
-  ".json": "application/json",
-  ".yaml": "application/yaml",
-  ".yml": "application/yaml",
-  ".csv": "text/csv",
-  ".zip": "application/zip"
-};
-
-function guessMimeType(filePath: string): string {
-  const ext = extname(filePath).toLowerCase();
-  return MIME_BY_EXT[ext] ?? "application/octet-stream";
-}
 
 function formatSize(bytes?: number): string {
   if (bytes === undefined) return "-";
@@ -322,14 +302,15 @@ export function registerFsCommands(program: Command) {
 
   program
     .command("write")
-    .description("Create or overwrite a document from a file or stdin (use --in <parentPath> for auto base36 slug)")
-    .argument("[path]", "Target document path (e.g. /eng/k4m9p2)")
+    .description("Create or overwrite a document from a file or stdin (auto-parses YAML frontmatter when present)")
+    .argument("[path]", "Target document path (optional if --in or frontmatter `path:` is present)")
     .option("--in <parentPath>", "Parent directory path; server generates a 6-char base36 document slug")
     .option("-f, --file <localFile>", "Read Markdown content from local file")
-    .option("-t, --title <title>", "Document display title")
-    .option("-e, --excerpt <excerpt>", "Document excerpt")
-    .option("-c, --cover <url>", "Cover image URL")
-    .option("--tags <tags>", "Comma-separated tags")
+    .option("-t, --title <title>", "Document display title (overrides frontmatter title)")
+    .option("-e, --excerpt <excerpt>", "Document excerpt (overrides frontmatter excerpt)")
+    .option("-c, --cover <url>", "Cover image URL (overrides frontmatter cover)")
+    .option("--tags <tags>", "Comma-separated tags (overrides frontmatter tags)")
+    .option("--keep-frontmatter", "Do not strip leading YAML frontmatter block from document body")
     .option("-p, --parents", "Create missing parent folders automatically")
     .option("--json", "Output raw JSON")
     .action(
@@ -342,23 +323,30 @@ export function registerFsCommands(program: Command) {
           excerpt?: string;
           cover?: string;
           tags?: string;
+          keepFrontmatter?: boolean;
           parents?: boolean;
           json?: boolean;
         }
       ) => {
-        if (!rawPath && !options.in) {
-          throw new Error("Specify <path> or --in <parentPath>");
+        const rawContent = options.file ? await readFile(options.file, "utf8") : await readStdin();
+        const parsedFm = options.keepFrontmatter
+          ? { hasFrontmatter: false, attributes: {}, body: rawContent }
+          : parseMarkdownFrontmatter(rawContent);
+
+        const effectiveTargetPath = rawPath ?? (!options.in ? parsedFm.attributes.path : undefined);
+        if (!effectiveTargetPath && !options.in) {
+          throw new Error("Specify <path>, --in <parentPath>, or `path:` inside Markdown YAML frontmatter");
         }
-        const content = options.file ? await readFile(options.file, "utf8") : await readStdin();
+
         const body = {
           ...(options.in
             ? { parentPath: normalizeWritePath(options.in) }
-            : { path: normalizeWritePath(rawPath!) }),
-          title: options.title,
-          content,
-          excerpt: options.excerpt,
-          coverImageUrl: options.cover,
-          tags: options.tags ? parseTags(options.tags) : undefined,
+            : { path: normalizeWritePath(effectiveTargetPath!) }),
+          title: options.title ?? parsedFm.attributes.title,
+          content: parsedFm.body,
+          excerpt: options.excerpt ?? parsedFm.attributes.excerpt,
+          coverImageUrl: options.cover ?? parsedFm.attributes.cover,
+          tags: options.tags ? parseTags(options.tags) : parsedFm.attributes.tags,
           parents: Boolean(options.parents)
         };
 
@@ -389,12 +377,26 @@ export function registerFsCommands(program: Command) {
     .option("-t, --title <title>", "Display title")
     .option("-p, --parents", "Create missing parent folders automatically")
     .option("--overwrite", "Overwrite an existing asset node at <remotePath> in place")
+    .option("--direct", "Upload images directly into --in directory instead of its assets/ subdirectory")
+    .option("-c, --compress", "Compress PNG/JPEG raster images to WebP before uploading")
+    .option("--max-width <px>", "Max image width when --compress is enabled (default: 1600)", "1600")
+    .option("--quality <q>", "WebP quality 30-100 when --compress is enabled (default: 82)", "82")
     .option("--json", "Output raw JSON")
     .action(
       async (
         localFile: string,
         rawRemotePath: string | undefined,
-        options: { in?: string; title?: string; parents?: boolean; overwrite?: boolean; json?: boolean }
+        options: {
+          in?: string;
+          title?: string;
+          parents?: boolean;
+          overwrite?: boolean;
+          direct?: boolean;
+          compress?: boolean;
+          maxWidth?: string;
+          quality?: string;
+          json?: boolean;
+        }
       ) => {
         if (!rawRemotePath && !options.in) {
           throw new Error("Specify <remotePath> or --in <parentPath>");
@@ -402,24 +404,41 @@ export function registerFsCommands(program: Command) {
         if (options.in && options.overwrite) {
           throw new Error("--overwrite requires an explicit <remotePath> and cannot be used with --in");
         }
-        const buffer = await readFile(localFile);
-        const filename = basename(localFile);
-        const mimeType = guessMimeType(localFile);
+        const prepared = await prepareUploadPayload(localFile, {
+          compress: Boolean(options.compress),
+          maxWidth: Number(options.maxWidth) || 1600,
+          quality: Number(options.quality) || 82
+        });
 
         const form = new FormData();
-        form.append("file", new Blob([new Uint8Array(buffer)], { type: mimeType }), filename);
+        form.append(
+          "file",
+          new Blob([new Uint8Array(prepared.buffer)], { type: prepared.mimeType }),
+          prepared.filename
+        );
 
-        const targetPath = options.in
+        let targetPath = options.in
           ? normalizeWritePath(options.in)
           : options.overwrite
             ? await resolveCliTarget(rawRemotePath!)
             : normalizeWritePath(rawRemotePath!);
 
+        let autoCreatedAssetsDir = false;
+        if (options.in && !options.direct && isImageFile(localFile)) {
+          const segs = targetPath.split("/").filter(Boolean);
+          const alreadyInAssetsDir = segs[segs.length - 1] === "assets";
+          if (!alreadyInAssetsDir) {
+            targetPath = `${targetPath.replace(/\/+$/, "")}/assets`;
+            autoCreatedAssetsDir = true;
+          }
+        }
+
         const qs = new URLSearchParams(
           options.in ? { parentPath: targetPath } : { path: targetPath }
         );
-        if (options.parents) qs.set("parents", "true");
+        if (options.parents || autoCreatedAssetsDir) qs.set("parents", "true");
         if (options.title) qs.set("title", options.title);
+        else if (prepared.compressed) qs.set("title", basename(localFile));
         if (options.overwrite) qs.set("overwrite", "true");
 
         const result = await apiRequest<{ path: string; node: SpaceNode; asset: SpaceAsset; overwritten?: boolean }>(

@@ -645,9 +645,11 @@ export function SpaceWorkspacePage() {
     if (!file || !space) return;
 
     try {
+      const isImage = file.type.startsWith("image/");
       const res = await uploadSpaceAsset(space.id, file, {
         parentId: uploadTargetParentRef.current,
-        attachToTree: true
+        attachToTree: true,
+        ...(isImage ? { subFolder: "assets" } : {})
       });
       const treeRes = await getSpaceTree(space.slug);
       setTree(treeRes.tree);
@@ -655,7 +657,10 @@ export function SpaceWorkspacePage() {
         setExpandedIds((prev) => new Set(prev).add(uploadTargetParentRef.current!));
       }
       closeMobileSidebar();
-      notify(`已上传「${res.asset.filename}」`, "success");
+      notify(
+        isImage ? `已上传图片至 assets/：「${res.asset.filename}」` : `已上传「${res.asset.filename}」`,
+        "success"
+      );
       if (res.node) {
         const findPath = (items: SpaceNodeTreeItem[]): string | null => {
           for (const item of items) {
@@ -752,7 +757,9 @@ export function SpaceWorkspacePage() {
     } catch (cause) {
       setActionDialog((prev) => (prev ? { ...prev, submitting: false } : null));
       if (slugCheck.changed) {
-        void getSpaceTree(space.slug).then((res) => setTree(res.tree)).catch(() => {});
+        void getSpaceTree(space.slug)
+          .then((res) => setTree(res.tree))
+          .catch(() => {});
       }
       const message = cause instanceof Error ? cause.message : "重命名失败";
       notify(
@@ -2397,7 +2404,9 @@ export function SpaceWorkspacePage() {
           onNotify={notify}
           onInsert={editing ? handleInsertAssetIntoDoc : undefined}
           onDeleted={() => {
-            void getSpaceTree(space.slug).then((res) => setTree(res.tree)).catch(() => {});
+            void getSpaceTree(space.slug)
+              .then((res) => setTree(res.tree))
+              .catch(() => {});
           }}
         />
       )}

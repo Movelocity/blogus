@@ -1,5 +1,7 @@
-import type { FastifyInstance, FastifyPluginAsync } from "fastify";
+import type { SpaceAsset } from "@blogus/shared";
+import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { sendApiError } from "../http/errors.js";
+import { inferMimeType } from "../lib/asset-media.js";
 import { DrizzleAssetRepository, type AssetRepository } from "../repositories/assets.js";
 import {
   DrizzleSpaceNodeRepository,
@@ -16,7 +18,7 @@ export interface AssetRouteRepositories {
 
 type AssetRepoFactory = (app: FastifyInstance) => AssetRouteRepositories;
 
-function encodeContentDisposition(filename: string, inline: boolean) {
+export function encodeContentDisposition(filename: string, inline: boolean) {
   // HTTP 头只允许可打印 ASCII，非 ASCII 字符（如中文）由 filename*=UTF-8'' 承载
   const asciiFallback =
     filename
@@ -29,6 +31,67 @@ function encodeContentDisposition(filename: string, inline: boolean) {
   );
   const mode = inline ? "inline" : "attachment";
   return `${mode}; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+}
+
+export async function sendAssetRawResponse(
+  app: FastifyInstance,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  asset: SpaceAsset,
+  isPublic: boolean,
+  options?: { download?: boolean; mutableCache?: boolean }
+) {
+  if (asset.sha256) {
+    const etag = `"${asset.sha256}"`;
+    reply.header("ETag", etag);
+    const ifNoneMatch = request.headers["if-none-match"];
+    if (typeof ifNoneMatch === "string" && ifNoneMatch.split(",").map((s) => s.trim()).includes(etag)) {
+      reply.header(
+        "Cache-Control",
+        isPublic
+          ? options?.mutableCache
+            ? "public, max-age=60, must-revalidate"
+            : "public, max-age=31536000, immutable"
+          : "private, no-store"
+      );
+      return reply.code(304).send();
+    }
+  }
+
+  const file = await app.storage.getFileStream(asset.objectKey);
+  if (!file) {
+    return sendApiError(reply, 404, "asset_file_missing", "Asset file not found in storage");
+  }
+
+  const effectiveMime = inferMimeType(asset.filename, asset.mimeType || file.contentType);
+  const inline =
+    !options?.download &&
+    (effectiveMime.startsWith("image/") ||
+      effectiveMime === "application/pdf" ||
+      effectiveMime.startsWith("text/") ||
+      effectiveMime === "application/json");
+
+  const contentType =
+    (effectiveMime.startsWith("text/") || effectiveMime === "application/json") &&
+    !effectiveMime.toLowerCase().includes("charset=")
+      ? `${effectiveMime}; charset=utf-8`
+      : effectiveMime;
+
+  reply.header("Content-Type", contentType);
+  reply.header("Content-Disposition", encodeContentDisposition(asset.filename, inline));
+  reply.header(
+    "Cache-Control",
+    isPublic
+      ? options?.mutableCache
+        ? "public, max-age=60, must-revalidate"
+        : "public, max-age=31536000, immutable"
+      : "private, no-store"
+  );
+  if (file.sizeBytes !== undefined) {
+    reply.header("Content-Length", String(file.sizeBytes));
+  }
+
+  return reply.send(file.stream);
 }
 
 export function createAssetRoutes(
@@ -45,6 +108,7 @@ export function createAssetRoutes(
       Querystring: {
         spaceId?: string;
         kind?: string;
+        orphans?: string;
       };
     }>("/", { preHandler: app.optionalAuthenticate }, async (request, reply) => {
       const spaceId = request.query.spaceId;
@@ -57,9 +121,13 @@ export function createAssetRoutes(
         return sendApiError(reply, 404, "space_not_found", "Space not found");
       }
 
-      let list = await repos.assets.listAssetsBySpace(space.id);
+      let list =
+        request.query.orphans === "true" && repos.assets.listOrphanLibraryAssets
+          ? await repos.assets.listOrphanLibraryAssets(space.id)
+          : await repos.assets.listAssetsBySpace(space.id);
+
       if (request.query.kind === "image") {
-        list = list.filter((item) => item.mimeType.startsWith("image/"));
+        list = list.filter((item) => inferMimeType(item.filename, item.mimeType).startsWith("image/"));
       }
 
       return { assets: list };
@@ -70,6 +138,7 @@ export function createAssetRoutes(
         spaceId?: string;
         parentId?: string;
         attachToTree?: string;
+        subFolder?: string;
         name?: string;
         title?: string;
       };
@@ -92,12 +161,25 @@ export function createAssetRoutes(
         return sendApiError(reply, 400, "missing_file", "Missing multipart file field");
       }
 
+      const effectiveMime = inferMimeType(file.filename, file.mimetype);
       const stored = await app.storage.putFile({
         filename: file.filename,
-        contentType: file.mimetype,
+        contentType: effectiveMime,
         stream: file.file,
         prefix: "spaces"
       });
+
+      const attachToTree = request.query.attachToTree === "true";
+      if (!attachToTree && stored.sha256 && repos.assets.findReusableLibraryAssetBySha256) {
+        const reusable = await repos.assets.findReusableLibraryAssetBySha256(space.id, stored.sha256);
+        if (reusable) {
+          if (reusable.objectKey !== stored.key) {
+            await app.storage.deleteFile(stored.key);
+          }
+          reply.code(201);
+          return { asset: reusable, deduplicated: true };
+        }
+      }
 
       const asset = await repos.assets.createAsset({
         spaceId: space.id,
@@ -105,19 +187,48 @@ export function createAssetRoutes(
         bucket: stored.bucket,
         objectKey: stored.key,
         filename: file.filename,
-        mimeType: file.mimetype || "application/octet-stream",
+        mimeType: effectiveMime,
         sizeBytes: stored.sizeBytes,
         sha256: stored.sha256,
+        width: stored.width ?? null,
+        height: stored.height ?? null,
         createdBy: request.currentUser!.id
       });
 
       let node = undefined;
-      if (request.query.attachToTree === "true") {
+      if (attachToTree) {
+        let targetParentId = request.query.parentId || null;
+        const subFolderName = request.query.subFolder ? normalizeNodeName(request.query.subFolder) : "";
+        if (subFolderName) {
+          const allNodes = await repos.nodes.listNodesBySpace(space.id);
+          const existingFolder = allNodes.find(
+            (n) =>
+              (n.parentId ?? null) === targetParentId &&
+              n.kind === "folder" &&
+              (n.name === subFolderName || n.title === subFolderName)
+          );
+          if (existingFolder) {
+            targetParentId = existingFolder.id;
+          } else {
+            const createdFolder = await repos.nodes.createNode(
+              {
+                spaceId: space.id,
+                parentId: targetParentId,
+                kind: "folder",
+                name: subFolderName,
+                title: subFolderName
+              },
+              request.currentUser!.id
+            );
+            targetParentId = createdFolder.id;
+          }
+        }
+
         const requestedName = request.query.name ? normalizeNodeName(request.query.name) : undefined;
         node = await repos.nodes.createNode(
           {
             spaceId: space.id,
-            parentId: request.query.parentId || null,
+            parentId: targetParentId,
             kind: "asset",
             name: requestedName,
             title: request.query.title?.trim() || file.filename,
@@ -169,29 +280,9 @@ export function createAssetRoutes(
           isPublic = space.visibility === "public";
         }
 
-        const file = await app.storage.getFileStream(asset.objectKey);
-        if (!file) {
-          return sendApiError(reply, 404, "asset_file_missing", "Asset file not found in storage");
-        }
-
-        const inline =
-          request.query.download !== "1" &&
-          (asset.mimeType.startsWith("image/") || asset.mimeType === "application/pdf" || asset.mimeType.startsWith("text/"));
-
-        const rawContentType = asset.mimeType || file.contentType || "application/octet-stream";
-        const contentType =
-          rawContentType.startsWith("text/") && !rawContentType.toLowerCase().includes("charset=")
-            ? `${rawContentType}; charset=utf-8`
-            : rawContentType;
-
-        reply.header("Content-Type", contentType);
-        reply.header("Content-Disposition", encodeContentDisposition(asset.filename, inline));
-        reply.header("Cache-Control", isPublic ? "public, max-age=31536000, immutable" : "private, no-store");
-        if (file.sizeBytes !== undefined) {
-          reply.header("Content-Length", String(file.sizeBytes));
-        }
-
-        return reply.send(file.stream);
+        return sendAssetRawResponse(app, request, reply, asset, isPublic, {
+          download: request.query.download === "1"
+        });
       }
     );
 

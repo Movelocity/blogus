@@ -1,13 +1,16 @@
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import { sendApiError } from "../http/errors.js";
+import { DrizzleAssetRepository, type AssetRepository } from "../repositories/assets.js";
 import { DrizzleNodeLinkRepository, type NodeLinkRepository } from "../repositories/node-links.js";
 import { buildNodePathMap, DrizzleSpaceNodeRepository, type SpaceNodeRepository } from "../repositories/space-nodes.js";
 import { canReadSpace, canWriteSpace, DrizzleSpaceRepository, type SpaceRepository } from "../repositories/spaces.js";
 import { createNodeSchema, updateNodeSchema } from "../schema/spaces.js";
+import { sendAssetRawResponse } from "./assets.js";
 
 export interface NodeRouteRepositories {
   spaces: SpaceRepository;
   nodes: SpaceNodeRepository;
+  assets?: AssetRepository;
   links?: NodeLinkRepository;
 }
 
@@ -39,6 +42,7 @@ export function createNodeRoutes(
   createRepos: NodeRepoFactory = (app) => ({
     spaces: new DrizzleSpaceRepository(app.db),
     nodes: new DrizzleSpaceNodeRepository(app.db),
+    assets: new DrizzleAssetRepository(app.db),
     links: new DrizzleNodeLinkRepository(app.db)
   })
 ): FastifyPluginAsync {
@@ -65,6 +69,32 @@ export function createNodeRoutes(
           spaceSlug: space.slug,
           path
         };
+      }
+    );
+
+    app.get<{ Params: { id: string }; Querystring: { download?: string } }>(
+      "/:id/raw",
+      { preHandler: app.optionalAuthenticate },
+      async (request, reply) => {
+        if (!repos.assets) {
+          return sendApiError(reply, 404, "asset_not_found", "Asset repository unavailable");
+        }
+        const node = await repos.nodes.getNodeById(request.params.id);
+        if (!node || node.kind !== "asset" || !node.assetId) {
+          return sendApiError(reply, 404, "asset_not_found", "Asset node not found");
+        }
+        const space = await repos.spaces.getSpaceById(node.spaceId);
+        if (!space || !canReadSpace(space, request.currentUser)) {
+          return sendApiError(reply, 404, "asset_not_found", "Asset node not found");
+        }
+        const asset = await repos.assets.getAssetById(node.assetId);
+        if (!asset) {
+          return sendApiError(reply, 404, "asset_not_found", "Asset not found");
+        }
+        return sendAssetRawResponse(app, request, reply, asset, space.visibility === "public", {
+          download: request.query.download === "1",
+          mutableCache: true
+        });
       }
     );
 

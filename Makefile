@@ -8,7 +8,7 @@ BLOGUS_DATA_DIR ?= ./.data
 
 .DEFAULT_GOAL := help
 
-.PHONY: help install dev dev-client dev-server build start serve typecheck check clean env data-dirs services-up services-down services-restart services-ps services-logs db-logs minio-logs install-cli reset-password release release-next release-patch release-minor deploy
+.PHONY: help install dev dev-client dev-server build start serve typecheck check clean env data-dirs services-up services-down services-restart services-ps services-logs db-logs minio-logs install-skill install-cli reset-password release release-next release-patch release-minor deploy
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*##"; printf "Blogus commands:\n"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -68,9 +68,16 @@ db-logs: ## Tail Postgres logs
 minio-logs: ## Tail MinIO logs
 	$(COMPOSE) logs -f minio
 
-# ── CLI ───────────────────────────────────────────────────────
+# ── CLI & Agent Skill ─────────────────────────────────────────
 
-install-cli: ## Build and install blogus-cli globally (run again to update)
+install-skill: ## Symlink skills/blogus into ~/.agents/skills/blogus (and ~/.gemini/config/skills if present)
+	mkdir -p "$$HOME/.agents/skills"
+	ln -sfn "$(CURDIR)/skills/blogus" "$$HOME/.agents/skills/blogus"
+	@if [ -d "$$HOME/.gemini/config/skills" ]; then \
+		ln -sfn "$$HOME/.agents/skills/blogus" "$$HOME/.gemini/config/skills/blogus"; \
+	fi
+
+install-cli: install-skill ## Build and install blogus-cli + global blogus skill symlink (run again to update)
 	$(PNPM) --filter @blogus/cli build
 	cd client/cli && npm link
 

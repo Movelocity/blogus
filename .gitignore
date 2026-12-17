@@ -10,8 +10,8 @@ uploads/
 *.log
 .DS_Store
 .pnpm-store
-.claude/skills/
-!.claude/skills/blog-skill
+.claude/skills/*
+!.claude/skills/blogus
 ref-web
 The\ Blogus
 .workbuddy-ai/

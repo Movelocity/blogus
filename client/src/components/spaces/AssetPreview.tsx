@@ -165,6 +165,26 @@ function HighlightedCode({ code, language }: { code: string; language: string })
   );
 }
 
+const SRCDOC_HASH_ANCHOR_SHIM = `<script data-blogus-srcdoc-shim="1">(function(){document.addEventListener("click",function(e){if(e.defaultPrevented)return;var t=e.target;var a=t&&t.closest?t.closest('a[href^="#"]'):null;if(!a)return;var raw=a.getAttribute("href")||"";if(raw==="#"){e.preventDefault();window.scrollTo({top:0,behavior:"smooth"});return;}var id=raw.slice(1);try{id=decodeURIComponent(id);}catch(_){}var el=document.getElementById(id)||document.getElementsByName(id)[0];if(el){e.preventDefault();el.scrollIntoView({behavior:"smooth"});}},false);})();</script>`;
+
+/**
+ * 为沙箱 srcDoc HTML 注入轻量页内 #hash 锚点平滑滚动拦截，避免 about:srcdoc 将 #anchor 解析回父级 SPA URL 造成套娃加载。
+ */
+function prepareSandboxedHtmlSrcDoc(rawHtml: string): string {
+  if (!rawHtml || rawHtml.includes("data-blogus-srcdoc-shim")) {
+    return rawHtml;
+  }
+  const headCloseIdx = rawHtml.search(/<\/head\s*>/i);
+  if (headCloseIdx >= 0) {
+    return `${rawHtml.slice(0, headCloseIdx)}${SRCDOC_HASH_ANCHOR_SHIM}${rawHtml.slice(headCloseIdx)}`;
+  }
+  const bodyCloseIdx = rawHtml.search(/<\/body\s*>/i);
+  if (bodyCloseIdx >= 0) {
+    return `${rawHtml.slice(0, bodyCloseIdx)}${SRCDOC_HASH_ANCHOR_SHIM}${rawHtml.slice(bodyCloseIdx)}`;
+  }
+  return `${SRCDOC_HASH_ANCHOR_SHIM}${rawHtml}`;
+}
+
 export function AssetPreview({
   asset,
   onNotify,
@@ -322,10 +342,15 @@ export function AssetPreview({
     );
   }
 
+  const sandboxedHtml = useMemo(
+    () => (spec.kind === "html" && text !== null ? prepareSandboxedHtmlSrcDoc(text) : ""),
+    [spec.kind, text]
+  );
+
   if (fullscreen && spec.kind === "html") {
     return (
       <iframe
-        srcDoc={text}
+        srcDoc={sandboxedHtml}
         sandbox="allow-scripts allow-forms allow-popups"
         title={asset.filename}
         className="fixed inset-0 block h-[100dvh] w-screen border-0 bg-white"
@@ -447,7 +472,7 @@ export function AssetPreview({
         (viewMode === "rendered" ? (
           <div className="overflow-hidden rounded-2xl border border-border bg-white shadow-xs">
             <iframe
-              srcDoc={text}
+              srcDoc={sandboxedHtml}
               sandbox="allow-scripts allow-forms allow-popups"
               title={asset.filename}
               className="block h-[72vh] w-full border-0 bg-white"

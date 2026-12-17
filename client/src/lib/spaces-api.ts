@@ -122,13 +122,20 @@ export function updateDocument(id: string, input: UpdateDocumentInput) {
 export function uploadSpaceAsset(
   spaceId: string,
   file: File,
-  options: { parentId?: string | null; attachToTree?: boolean; name?: string; title?: string } = {}
+  options: {
+    parentId?: string | null;
+    attachToTree?: boolean;
+    subFolder?: string;
+    name?: string;
+    title?: string;
+  } = {}
 ) {
   const formData = new FormData();
   formData.append("file", file);
   const params = new URLSearchParams({ spaceId });
   if (options.parentId) params.set("parentId", options.parentId);
   if (options.attachToTree) params.set("attachToTree", "true");
+  if (options.subFolder) params.set("subFolder", options.subFolder);
   if (options.name) params.set("name", options.name);
   if (options.title) params.set("title", options.title);
 

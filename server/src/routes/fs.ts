@@ -2,6 +2,7 @@ import type { FsEntry, FsTreeNode, Space, SpaceNode, SpaceNodeTreeItem } from "@
 import type { FastifyInstance, FastifyPluginAsync } from "fastify";
 import type { Readable } from "node:stream";
 import { sendApiError } from "../http/errors.js";
+import { inferMimeType } from "../lib/asset-media.js";
 import { buildSpaceDocSearchMeta, type SearchDocumentsScopeSpace } from "../lib/doc-search.js";
 import { DrizzleAssetRepository, type AssetRepository } from "../repositories/assets.js";
 import { DrizzleDocumentRepository, type DocumentRepository } from "../repositories/documents.js";
@@ -29,6 +30,7 @@ import {
   fsSearchQuerySchema,
   fsWriteBodySchema
 } from "../schema/spaces.js";
+import { sendAssetRawResponse } from "./assets.js";
 
 export interface FsRouteRepositories {
   spaces: SpaceRepository;
@@ -478,6 +480,174 @@ export function createFsRoutes(
       return sendApiError(reply, 400, "is_directory", `Path is a folder, not a readable file: ${resolved.path}`);
     });
 
+    // GET /api/fs/raw?path=/<space>/...&download=1 (基于稳定虚拟路径直接流式读取最新资产内容)
+    app.get<{ Querystring: { path?: string; download?: string } }>(
+      "/raw",
+      { preHandler: app.optionalAuthenticate },
+      async (request, reply) => {
+        const rawPath = request.query.path ?? "";
+        const segments = splitFsPath(rawPath);
+        if (segments.length < 2) {
+          return sendApiError(reply, 400, "invalid_path", "Provide a virtual path to an asset node");
+        }
+
+        const [spaceSlug, ...rest] = segments;
+        const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+        if (!space || !canReadSpace(space, request.currentUser)) {
+          return sendApiError(reply, 404, "not_found", `Path not found: ${rawPath}`);
+        }
+
+        const resolved = await repos.nodes.resolvePathInSpace(space.id, space.slug, rest);
+        if (!resolved || resolved.node.kind !== "asset" || !resolved.node.assetId) {
+          return sendApiError(reply, 404, "asset_not_found", `Asset node not found: ${rawPath}`);
+        }
+
+        const asset = await repos.assets.getAssetById(resolved.node.assetId);
+        if (!asset) {
+          return sendApiError(reply, 404, "asset_not_found", "Asset not found");
+        }
+
+        return sendAssetRawResponse(app, request, reply, asset, space.visibility === "public", {
+          download: request.query.download === "1",
+          mutableCache: true
+        });
+      }
+    );
+
+    // GET /api/fs/assets?path=/<space>&kind=image&orphans=true
+    app.get<{ Querystring: { path?: string; kind?: string; orphans?: string } }>(
+      "/assets",
+      { preHandler: app.authenticate },
+      async (request, reply) => {
+        const segments = splitFsPath(request.query.path ?? "");
+        if (segments.length < 1) {
+          return sendApiError(reply, 400, "invalid_path", "Specify /<space>");
+        }
+        const [spaceSlug] = segments;
+        const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+        if (!space || !canReadSpace(space, request.currentUser)) {
+          return sendApiError(reply, 404, "space_not_found", `Space not found: ${spaceSlug}`);
+        }
+
+        let list =
+          request.query.orphans === "true" && repos.assets.listOrphanLibraryAssets
+            ? await repos.assets.listOrphanLibraryAssets(space.id)
+            : await repos.assets.listAssetsBySpace(space.id);
+
+        if (request.query.kind === "image") {
+          list = list.filter((item) => inferMimeType(item.filename, item.mimeType).startsWith("image/"));
+        }
+
+        return { spaceSlug: space.slug, assets: list };
+      }
+    );
+
+    // POST /api/fs/assets?path=/<space> (上传至空间图片/资产库，不建目录树节点，同空间自动按 sha256 秒传去重)
+    app.post<{ Querystring: { path?: string } }>(
+      "/assets",
+      { preHandler: app.authenticate },
+      async (request, reply) => {
+        const segments = splitFsPath(request.query.path ?? "");
+        if (segments.length < 1) {
+          return sendApiError(reply, 400, "invalid_path", "Specify /<space>");
+        }
+        const [spaceSlug] = segments;
+        const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+        if (!space) {
+          return sendApiError(reply, 404, "space_not_found", `Space not found: ${spaceSlug}`);
+        }
+        if (!canWriteSpace(space, request.currentUser)) {
+          return sendApiError(reply, 403, "forbidden", "You do not have permission to upload to this space");
+        }
+
+        const file = await request.file();
+        if (!file) {
+          return sendApiError(reply, 400, "missing_file", "Missing multipart file field");
+        }
+
+        const filename = file.filename || "asset";
+        const effectiveMime = inferMimeType(filename, file.mimetype);
+        const stored = await app.storage.putFile({
+          filename,
+          contentType: effectiveMime,
+          stream: file.file,
+          prefix: "spaces"
+        });
+
+        if (stored.sha256 && repos.assets.findReusableLibraryAssetBySha256) {
+          const reusable = await repos.assets.findReusableLibraryAssetBySha256(space.id, stored.sha256);
+          if (reusable) {
+            if (reusable.objectKey !== stored.key) {
+              await app.storage.deleteFile(stored.key);
+            }
+            reply.code(201);
+            return { spaceSlug: space.slug, asset: reusable, deduplicated: true };
+          }
+        }
+
+        const asset = await repos.assets.createAsset({
+          spaceId: space.id,
+          storageDriver: stored.driver,
+          bucket: stored.bucket,
+          objectKey: stored.key,
+          filename,
+          mimeType: effectiveMime,
+          sizeBytes: stored.sizeBytes,
+          sha256: stored.sha256,
+          width: stored.width ?? null,
+          height: stored.height ?? null,
+          createdBy: request.currentUser!.id
+        });
+
+        reply.code(201);
+        return { spaceSlug: space.slug, asset, deduplicated: false };
+      }
+    );
+
+    // POST /api/fs/assets/prune?path=/<space>&dryRun=true|false (清理空间内无树节点且无文档引用的孤儿库资产)
+    app.post<{ Querystring: { path?: string; dryRun?: string } }>(
+      "/assets/prune",
+      { preHandler: app.authenticate },
+      async (request, reply) => {
+        const segments = splitFsPath(request.query.path ?? "");
+        if (segments.length < 1) {
+          return sendApiError(reply, 400, "invalid_path", "Specify /<space>");
+        }
+        const [spaceSlug] = segments;
+        const space = await repos.spaces.getSpaceBySlug(spaceSlug);
+        if (!space) {
+          return sendApiError(reply, 404, "space_not_found", `Space not found: ${spaceSlug}`);
+        }
+        if (!canWriteSpace(space, request.currentUser)) {
+          return sendApiError(reply, 403, "forbidden", "You do not have permission to prune assets in this space");
+        }
+        if (!repos.assets.listOrphanLibraryAssets) {
+          return { spaceSlug: space.slug, dryRun: true, deletedCount: 0, freedBytes: 0, assets: [] };
+        }
+
+        const dryRun = request.query.dryRun === "true";
+        const orphans = await repos.assets.listOrphanLibraryAssets(space.id);
+        const freedBytes = orphans.reduce((sum, item) => sum + (item.sizeBytes || 0), 0);
+
+        if (!dryRun) {
+          for (const orphan of orphans) {
+            const deleted = await repos.assets.deleteAsset(orphan.id);
+            if (deleted) {
+              await app.storage.deleteFile(deleted.objectKey);
+            }
+          }
+        }
+
+        return {
+          spaceSlug: space.slug,
+          dryRun,
+          deletedCount: orphans.length,
+          freedBytes,
+          assets: orphans
+        };
+      }
+    );
+
     // POST /api/fs/mkdir
     app.post<{ Body: unknown }>("/mkdir", { preHandler: app.authenticate }, async (request, reply) => {
       const input = fsMkdirBodySchema.parse(request.body);
@@ -692,9 +862,10 @@ export function createFsRoutes(
       stream: Readable;
       userId: string;
     }) {
+      const effectiveMime = inferMimeType(options.filename, options.mimetype);
       const stored = await app.storage.putFile({
         filename: options.filename,
-        contentType: options.mimetype,
+        contentType: effectiveMime,
         stream: options.stream,
         prefix: "spaces"
       });
@@ -705,9 +876,11 @@ export function createFsRoutes(
         bucket: stored.bucket,
         objectKey: stored.key,
         filename: options.filename,
-        mimeType: options.mimetype || "application/octet-stream",
+        mimeType: effectiveMime,
         sizeBytes: stored.sizeBytes,
         sha256: stored.sha256,
+        width: stored.width ?? null,
+        height: stored.height ?? null,
         createdBy: options.userId
       });
     }
@@ -819,12 +992,54 @@ export function createFsRoutes(
         }
 
         if (existing) {
-          const asset = await storeUploadedAsset({
-            spaceId: space.id,
-            filename: file.filename || leafName,
-            mimetype: file.mimetype,
+          const prevAsset = existing.node.assetId
+            ? await repos.assets.getAssetById(existing.node.assetId)
+            : null;
+          const uploadFilename = file.filename || leafName;
+          const effectiveMime = inferMimeType(uploadFilename, file.mimetype);
+          const stored = await app.storage.putFile({
+            filename: uploadFilename,
+            contentType: effectiveMime,
             stream: file.file,
-            userId: request.currentUser!.id
+            prefix: "spaces"
+          });
+
+          // 内容 sha256 与 MIME 完全未变时原地保留旧 assetId，避免外部 /api/assets/:id/raw 引用无谓失效
+          if (
+            prevAsset &&
+            prevAsset.sha256 &&
+            prevAsset.sha256 === stored.sha256 &&
+            prevAsset.mimeType === effectiveMime
+          ) {
+            if (prevAsset.objectKey !== stored.key) {
+              await app.storage.deleteFile(stored.key);
+            }
+            const nextTitle = request.query.title?.trim();
+            const updatedNode =
+              nextTitle && nextTitle !== existing.node.title
+                ? (await repos.nodes.updateNode(existing.node.id, { title: nextTitle })) ?? existing.node
+                : existing.node;
+            return {
+              path: existing.path,
+              node: updatedNode,
+              asset: prevAsset,
+              overwritten: true,
+              unchanged: true
+            };
+          }
+
+          const asset = await repos.assets.createAsset({
+            spaceId: space.id,
+            storageDriver: stored.driver,
+            bucket: stored.bucket,
+            objectKey: stored.key,
+            filename: uploadFilename,
+            mimeType: effectiveMime,
+            sizeBytes: stored.sizeBytes,
+            sha256: stored.sha256,
+            width: stored.width ?? null,
+            height: stored.height ?? null,
+            createdBy: request.currentUser!.id
           });
 
           const replaced = await repos.nodes.replaceNodeAsset(existing.node.id, {

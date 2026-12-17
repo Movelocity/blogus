@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import { Command } from "commander";
+import { registerAssetCommands } from "./commands/asset.js";
 import { registerAuthCommands } from "./commands/auth.js";
 import { registerFsCommands } from "./commands/fs.js";
+import { registerPublishCommands } from "./commands/publish.js";
 import { registerRemoteCommands } from "./commands/remote.js";
 import { registerSpaceCommands } from "./commands/space.js";
 import { registerUploadCommands } from "./commands/upload.js";
@@ -13,7 +15,7 @@ const program = new Command();
 program
   .name("blogus-cli")
   .description("Command line interface for Blogus")
-  .version("0.2.0")
+  .version("0.3.0")
   .option("-R, --remote <target>", "Temporarily target a named remote (e.g. local, prod) or API URL for this command")
   .hook("preAction", (thisCommand) => {
     const opts = thisCommand.optsWithGlobals<{ remote?: string }>();
@@ -24,6 +26,8 @@ registerRemoteCommands(program);
 registerAuthCommands(program);
 registerSpaceCommands(program);
 registerFsCommands(program);
+registerAssetCommands(program);
+registerPublishCommands(program);
 registerUploadCommands(program);
 
 try {

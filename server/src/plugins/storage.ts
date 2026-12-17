@@ -16,6 +16,7 @@ import { Upload } from "@aws-sdk/lib-storage";
 import fastifyStatic from "@fastify/static";
 import fp from "fastify-plugin";
 import { config, getMinioEndpointUrl } from "../config.js";
+import { parseImageDimensions } from "../lib/asset-media.js";
 
 export interface PutFileInput {
   filename: string;
@@ -32,6 +33,8 @@ export interface StoredFile {
   url: string;
   sizeBytes: number;
   sha256: string;
+  width?: number;
+  height?: number;
 }
 
 export interface GetFileResult {
@@ -58,15 +61,24 @@ function isInsideDirectory(parent: string, child: string) {
   return path === "" || (!path.startsWith("..") && !isAbsolute(path));
 }
 
+const MAX_HEADER_SNIFF_BYTES = 65536;
+
 function createMeterTransform() {
   const hash = createHash("sha256");
   let sizeBytes = 0;
+  const headerChunks: Buffer[] = [];
+  let headerBytes = 0;
 
   const transform = new Transform({
     transform(chunk: Buffer | string, _encoding, callback) {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       sizeBytes += buf.length;
       hash.update(buf);
+      if (headerBytes < MAX_HEADER_SNIFF_BYTES) {
+        const take = Math.min(buf.length, MAX_HEADER_SNIFF_BYTES - headerBytes);
+        headerChunks.push(buf.subarray(0, take));
+        headerBytes += take;
+      }
       callback(null, buf);
     }
   });
@@ -74,9 +86,11 @@ function createMeterTransform() {
   return {
     transform,
     getStats() {
+      const dims = headerBytes > 0 ? parseImageDimensions(Buffer.concat(headerChunks)) : null;
       return {
         sizeBytes,
-        sha256: hash.digest("hex")
+        sha256: hash.digest("hex"),
+        ...(dims ? { width: dims.width, height: dims.height } : {})
       };
     }
   };
@@ -109,7 +123,7 @@ export const storagePlugin = fp(async (app) => {
         await mkdir(dirname(destination), { recursive: true });
         const meter = createMeterTransform();
         await pipeline(input.stream, meter.transform, createWriteStream(destination));
-        const { sizeBytes, sha256 } = meter.getStats();
+        const { sizeBytes, sha256, width, height } = meter.getStats();
 
         return {
           driver: "local",
@@ -117,7 +131,9 @@ export const storagePlugin = fp(async (app) => {
           key,
           url: `${config.storage.publicPath.replace(/\/$/, "")}/${key}`,
           sizeBytes,
-          sha256
+          sha256,
+          width,
+          height
         };
       },
       async getFileStream(key: string): Promise<GetFileResult | null> {
@@ -196,7 +212,7 @@ export const storagePlugin = fp(async (app) => {
         partSize: Math.max(config.upload.chunkSizeMb, 5) * 1024 * 1024
       }).done();
 
-      const { sizeBytes, sha256 } = meter.getStats();
+      const { sizeBytes, sha256, width, height } = meter.getStats();
 
       return {
         driver: "minio",
@@ -204,7 +220,9 @@ export const storagePlugin = fp(async (app) => {
         key,
         url: `${endpoint}/${config.minio.bucket}/${key}`,
         sizeBytes,
-        sha256
+        sha256,
+        width,
+        height
       };
     },
     async getFileStream(key: string): Promise<GetFileResult | null> {

@@ -18,6 +18,7 @@ import {
   tokenizeSearchQuery,
   type SearchDocumentsInSpacesOptions
 } from "../lib/doc-search.js";
+import { extractReferencedAssetIds } from "../lib/asset-media.js";
 import { toSpaceAsset } from "./assets.js";
 import { getDocumentLinksSummary, syncDocumentNodeLinks } from "./node-links.js";
 import { buildNodePathMap, DrizzleSpaceNodeRepository } from "./space-nodes.js";
@@ -175,15 +176,29 @@ export class DrizzleDocumentRepository implements DocumentRepository {
           .where(eq(spaceNodes.docId, id));
       }
 
-      // 同步文档内嵌资产引用
-      if (input.assetIds !== undefined) {
+      // 同步文档内嵌资产引用（支持显式 assetIds，并自动扫描 Markdown/富文本/封面图中的 /api/assets/:id/raw 引用）
+      if (
+        input.assetIds !== undefined ||
+        input.content !== undefined ||
+        input.richContent !== undefined ||
+        input.coverImageUrl !== undefined
+      ) {
+        const nextContent = input.content !== undefined ? input.content : existing.content;
+        const nextCover =
+          input.coverImageUrl === undefined ? (existing.coverImageUrl ?? null) : input.coverImageUrl;
+        const extractedIds = extractReferencedAssetIds({
+          content: nextContent,
+          coverImageUrl: nextCover,
+          richContent: nextFormat === "lexical" ? nextRichContent : undefined,
+          explicitAssetIds: input.assetIds
+        });
+
         await tx.delete(documentAssets).where(eq(documentAssets.documentId, id));
-        const uniqueIds = Array.from(new Set(input.assetIds));
-        if (uniqueIds.length > 0) {
+        if (extractedIds.length > 0) {
           const validAssets = await tx
             .select({ id: assets.id })
             .from(assets)
-            .where(inArray(assets.id, uniqueIds));
+            .where(inArray(assets.id, extractedIds));
           if (validAssets.length > 0) {
             await tx.insert(documentAssets).values(
               validAssets.map((a) => ({

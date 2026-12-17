@@ -1,8 +1,19 @@
 import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import type { FsTreeNode } from "@blogus/shared";
+import {
+  rewriteHtmlLocalAssets,
+  rewriteMarkdownLocalFiles,
+  scanHtmlLocalAssets,
+  scanMarkdownLocalFiles
+} from "./bundle-refs.js";
 import { normalizeStoredConfig, resolveEffectiveConfig } from "./config.js";
 import { compactHitTitle, formatTreeLines } from "./format-tree.js";
+import { parseMarkdownFrontmatter } from "./frontmatter.js";
+import { guessMimeType } from "./mime.js";
 import { parseCliTargetInput } from "./target.js";
 
 test("parseCliTargetInput normalizes full web URLs, encoded paths, /spaces prefix, and /n/:id shortlinks", () => {
@@ -142,4 +153,112 @@ test("normalizeStoredConfig and resolveEffectiveConfig isolate tokens across pro
   const prodView = resolveEffectiveConfig(normalized, "prod");
   assert.equal(prodView.apiBaseUrl, "https://hollway.top");
   assert.equal(prodView.token, "prod-jwt");
+});
+
+test("guessMimeType covers HTML, WebP, JS modules, CSS, and fonts", () => {
+  assert.equal(guessMimeType("galactic-coordinates.html"), "text/html");
+  assert.equal(guessMimeType("star-plate.webp"), "image/webp");
+  assert.equal(guessMimeType("engine.mjs"), "text/javascript");
+  assert.equal(guessMimeType("Geist.woff2"), "font/woff2");
+});
+
+test("parseMarkdownFrontmatter parses cat --frontmatter output and multi-line YAML tags", () => {
+  const md = [
+    "---",
+    'title: "人类怎么知道自己在银河系中的坐标？"',
+    'path: "/blog/1qcba5/7cveyw"',
+    'tags: ["天文学", "银河系", "WebGL"]',
+    'excerpt: "四把天体测量标尺与三维交互星盘"',
+    "cover: ./images/preview.webp",
+    "---",
+    "# 正文标题",
+    "",
+    "正文段落。"
+  ].join("\n");
+
+  const parsed = parseMarkdownFrontmatter(md);
+  assert.equal(parsed.hasFrontmatter, true);
+  assert.equal(parsed.attributes.title, "人类怎么知道自己在银河系中的坐标？");
+  assert.equal(parsed.attributes.path, "/blog/1qcba5/7cveyw");
+  assert.deepEqual(parsed.attributes.tags, ["天文学", "银河系", "WebGL"]);
+  assert.equal(parsed.attributes.excerpt, "四把天体测量标尺与三维交互星盘");
+  assert.equal(parsed.attributes.cover, "./images/preview.webp");
+  assert.equal(parsed.body, "# 正文标题\n\n正文段落。");
+
+  const multiLineTags = parseMarkdownFrontmatter("---\ntitle: Demo\ntags:\n  - 物理\n  - 科普\n---\nHello");
+  assert.deepEqual(multiLineTags.attributes.tags, ["物理", "科普"]);
+  assert.equal(multiLineTags.body, "Hello");
+});
+
+test("bundle-refs scans and rewrites local Markdown images, companion HTML (?fullscreen=1), and HTML internal assets while skipping code spans", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "blogus-bundle-test-"));
+  try {
+    await mkdir(join(dir, "images"), { recursive: true });
+    await writeFile(join(dir, "images", "dust.jpg"), "jpg-bytes");
+    await writeFile(join(dir, "images", "plate.webp"), "webp-bytes");
+
+    const htmlPath = join(dir, "demo.html");
+    const rawHtml = [
+      "<!doctype html>",
+      '<img src="./images/dust.jpg" alt="dust" />',
+      "<script>",
+      'const IMG = { plate: "./images/plate.webp" };',
+      "</script>"
+    ].join("\n");
+    await writeFile(htmlPath, rawHtml);
+
+    const mdPath = join(dir, "post.md");
+    const rawMd = [
+      "打开 [全屏交互星盘](./demo.html?fullscreen=1) 或阅读 [同目录拆解](./拆解)。",
+      "",
+      "![银河暗尘埃](./images/dust.jpg)",
+      "",
+      "代码块示例不应被替换：`![跳过](./images/dust.jpg)`",
+      "```markdown",
+      "[跳过代码块](./demo.html?fullscreen=1)",
+      "```"
+    ].join("\n");
+    await writeFile(mdPath, rawMd);
+
+    const mdRefs = scanMarkdownLocalFiles(rawMd, mdPath, dir);
+    assert.deepEqual(
+      mdRefs.map((r) => ({ relKey: r.relKey, suffix: r.suffix })),
+      [
+        { relKey: "demo.html", suffix: "?fullscreen=1" },
+        { relKey: "images/dust.jpg", suffix: "" }
+      ]
+    );
+
+    const htmlRefs = scanHtmlLocalAssets(rawHtml, htmlPath, dir);
+    assert.deepEqual(
+      htmlRefs.map((r) => r.relKey),
+      ["images/dust.jpg", "images/plate.webp"]
+    );
+
+    const rewrittenHtml = rewriteHtmlLocalAssets(
+      rawHtml,
+      new Map([
+        ["./images/dust.jpg", "https://hollway.top/api/assets/id-dust/raw"],
+        ["./images/plate.webp", "https://hollway.top/api/assets/id-plate/raw"]
+      ])
+    );
+    assert.ok(rewrittenHtml.includes('src="https://hollway.top/api/assets/id-dust/raw"'));
+    assert.ok(rewrittenHtml.includes('plate: "https://hollway.top/api/assets/id-plate/raw"'));
+
+    const rewrittenMd = rewriteMarkdownLocalFiles(
+      rawMd,
+      new Map([
+        ["./demo.html?fullscreen=1", "/blog/1qcba5/jqrn7q?fullscreen=1"],
+        ["./images/dust.jpg", "/api/assets/id-dust/raw"]
+      ])
+    );
+    assert.ok(rewrittenMd.includes("[全屏交互星盘](/blog/1qcba5/jqrn7q?fullscreen=1)"));
+    assert.ok(rewrittenMd.includes("![银河暗尘埃](/api/assets/id-dust/raw)"));
+    // Extensionless internal Blogus doc links and code blocks remain untouched
+    assert.ok(rewrittenMd.includes("[同目录拆解](./拆解)"));
+    assert.ok(rewrittenMd.includes("`![跳过](./images/dust.jpg)`"));
+    assert.ok(rewrittenMd.includes("[跳过代码块](./demo.html?fullscreen=1)"));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

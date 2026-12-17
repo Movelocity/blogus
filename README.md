@@ -60,6 +60,7 @@ client/       React + Vite 单页应用
 client/cli/   blogus-cli 命令行工具
 server/       Fastify API 服务
 shared/       前后端共享 TypeScript 类型
+skills/       Agent 协作技能唯一真源（`make install-cli` 自动软链至 `~/.agents/skills/blogus`）
 scripts/      部署相关脚本
 ```
 
@@ -94,12 +95,12 @@ Markdown 正文支持 ` ```svg ... ``` ` 代码块直接内联渲染为矢量插
 | `blogus-cli whoami` | 查看当前登录用户 |
 | `blogus-cli invite list/create/disable` | 管理邀请码 |
 | `blogus-cli space ls/create/set/rm` | 管理文档空间及公开/私有权限 |
+| `blogus-cli put / get / mv / rm` | 上传/覆盖/下载图片与文件（`put -c` 支持上传前自动转 WebP 压缩，传入 `--in` 的图片自动归入对应目录 `assets/` 子文件夹，可加 `--direct` 直传、`--overwrite` 原地替换资产）、移动/重命名/跨空间迁移（自动同步站内引用与内嵌图片空间归属）、递归删除 |
 | `blogus-cli ls / tree / stat` | 以文件系统视角浏览空间、目录、文档与资产（`tree` 默认去重折叠叶子，传 `--full` 展开；全部路径参数支持直接传网页 URL 或 `/n/:id` 短链） |
 | `blogus-cli search [query...]` | 跨可读空间检索文档标题、路径、标签、摘要与正文片段（支持 `-p /space`、`--tag`、无参/`--recent` 查看最近修改） |
-| `blogus-cli cat / write / mkdir` | 读取或写入文档 Markdown、创建目录（`cat` 支持直接传网页 URL 或短链；`write` 支持 `-p` 与 stdin） |
-| `blogus-cli put / get / mv / rm` | 上传/覆盖/下载图片与文件（`put --overwrite` 支持原地替换资产并保留节点路径与 ID）、移动/重命名/跨空间迁移（自动同步站内引用）、递归删除 |
+| `blogus-cli publish <mdFile>` | 一键打包发布 Markdown 文章、本地相对配图（自动转 WebP 传入对应目录 `assets/` 子目录）及配套独立 HTML 演示页（自动重写页面内图床地址与 `?fullscreen=1` 链接，并通过 `.blogus-publish.json` 支持幂等增量更新） |
 | `blogus-cli links <path>` | 查看文档正向引用与反向链接，或加 `--check` 巡检空间/目录下的悬空断链 |
-| `blogus-cli upload <path>` | 上传文件并打印 URL |
+| `blogus-cli upload <path>` | 上传文件并打印 URL（支持 `-s /<space>` 存入受控空间资产库与 `-c` WebP 压缩） |
 
 无参 `blogus-cli login` 会打开浏览器到前端 `/cli-auth` 授权页，在 `127.0.0.1` 随机端口接收回调并把 token 写入 `~/.blogus-cli/config.json`：
 
@@ -121,10 +122,10 @@ blogus-cli login
 | `POST /api/auth/logout` | 登出 |
 | `GET/POST /api/auth/invites` | 邀请码管理 |
 | `GET/POST/PATCH/DELETE /api/spaces` | 文档空间管理、`/:slug/tree` 目录树与 `/:slug/resolve` 路径解析 |
-| `POST/PATCH/DELETE /api/nodes` | 空间节点增删改、拖拽重排、迁移自动修链与 `/:id/locate` 节点路径定位 |
-| `GET/PATCH /api/documents/:id` | 文档读写、Markdown / Lexical 富文本双视图、双向链接关联与资产引用同步 |
-| `POST/GET/DELETE /api/assets` | 空间图片/文件上传与 `/:id/raw` 权限受控读取 |
-| `GET/POST/PUT/DELETE /api/fs/*` | 类文件系统路径接口（`ls/tree/search/stat/read/links/mkdir/write/put/move/rm`） |
+| `POST/PATCH/DELETE /api/nodes` | 空间节点增删改、拖拽重排、迁移自动修链、`/:id/locate` 节点路径定位与 `/:id/raw` 节点级稳定资产直链 |
+| `GET/PATCH /api/documents/:id` | 文档读写、Markdown / Lexical 富文本双视图、双向链接关联与资产引用自动同步 |
+| `POST/GET/DELETE /api/assets` | 空间图片/文件上传（同空间库资产 SHA-256 去重与宽高提取）与 `/:id/raw` 权限受控读取 |
+| `GET/POST/PUT/DELETE /api/fs/*` | 类文件系统路径接口（`ls/tree/search/stat/read/raw/assets/links/mkdir/write/put/move/rm`） |
 | `GET /api/public/documents` | 跨公开空间聚合公开文档索引 |
 | `GET /api/public/calendar` | 跨公开空间聚合日历索引 |
 | `POST /api/upload` | 上传文件 |

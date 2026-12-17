@@ -15,6 +15,7 @@ import {
   syncDocumentNodeLinks,
   syncLinksAfterSubtreeMove
 } from "./node-links.js";
+import { extractReferencedAssetIds } from "../lib/asset-media.js";
 import { generateBase36Slug, isAsciiSafeNodeName } from "../lib/base36-slug.js";
 
 export type SpaceNodesDatabase = PostgresJsDatabase<typeof schema>;
@@ -433,6 +434,26 @@ export class DrizzleSpaceNodeRepository implements SpaceNodeRepository {
           title: doc.title,
           publishedAt
         });
+
+        const initialAssetIds = extractReferencedAssetIds({
+          content: input.content ?? "",
+          coverImageUrl: input.coverImageUrl ?? null,
+          richContent: contentFormat === "lexical" ? input.richContent : undefined
+        });
+        if (initialAssetIds.length > 0) {
+          const validAssets = await tx
+            .select({ id: assets.id })
+            .from(assets)
+            .where(inArray(assets.id, initialAssetIds));
+          if (validAssets.length > 0) {
+            await tx.insert(documentAssets).values(
+              validAssets.map((a) => ({
+                documentId: doc.id,
+                assetId: a.id
+              }))
+            );
+          }
+        }
       } else if (input.kind === "asset") {
         if (!input.assetId) {
           throw Object.assign(new Error("assetId is required for asset node"), { statusCode: 400 });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import test from "node:test";
 import type {
@@ -34,6 +34,7 @@ import {
   rewriteLexicalInternalLinks,
   rewriteMarkdownInternalLinks
 } from "../lib/space-links.js";
+import { extractReferencedAssetIds, parseImageDimensions } from "../lib/asset-media.js";
 import type { AssetRepository, CreateAssetRecordInput } from "../repositories/assets.js";
 import { buildAssetRawUrl } from "../repositories/assets.js";
 import type { DocumentRepository, ListPublicDocumentsOptions } from "../repositories/documents.js";
@@ -44,7 +45,10 @@ import type {
   ResolvedNodePath,
   SpaceNodeRepository
 } from "../repositories/space-nodes.js";
-import { buildNodePathMap, normalizeNodeName } from "../repositories/space-nodes.js";
+import {
+  buildNodePathMap,
+  normalizeNodeName
+} from "../repositories/space-nodes.js";
 import type { SpaceRepository } from "../repositories/spaces.js";
 import { canReadSpace, normalizeSpaceSlug } from "../repositories/spaces.js";
 import { createAssetRoutes } from "./assets.js";
@@ -639,12 +643,54 @@ class InMemorySpaceStore
       mimeType: input.mimeType,
       sizeBytes: input.sizeBytes,
       sha256: input.sha256 ?? undefined,
+      width: input.width ?? undefined,
+      height: input.height ?? undefined,
       url: buildAssetRawUrl(id),
       createdBy: input.createdBy ?? undefined,
       createdAt: new Date().toISOString()
     };
     this.assets.set(id, asset);
     return asset;
+  }
+
+  async findReusableLibraryAssetBySha256(spaceId: string, sha256: string): Promise<SpaceAsset | null> {
+    const mountedAssetIds = new Set(
+      Array.from(this.nodes.values())
+        .map((n) => n.assetId)
+        .filter((id): id is string => Boolean(id))
+    );
+    for (const a of this.assets.values()) {
+      if (a.spaceId === spaceId && a.sha256 === sha256 && !mountedAssetIds.has(a.id)) {
+        return a;
+      }
+    }
+    return null;
+  }
+
+  async listOrphanLibraryAssets(spaceId: string): Promise<SpaceAsset[]> {
+    const mountedAssetIds = new Set(
+      Array.from(this.nodes.values())
+        .map((n) => n.assetId)
+        .filter((id): id is string => Boolean(id))
+    );
+    const sp = this.spaces.get(spaceId);
+    const protectedIds = new Set<string>(
+      extractReferencedAssetIds({ coverImageUrl: sp?.coverImageUrl })
+    );
+    for (const d of this.docs.values()) {
+      if (d.spaceId !== spaceId) continue;
+      for (const id of extractReferencedAssetIds({
+        content: d.content,
+        coverImageUrl: d.coverImageUrl,
+        richContent: d.richContent
+      })) {
+        protectedIds.add(id);
+      }
+    }
+
+    return Array.from(this.assets.values()).filter(
+      (a) => a.spaceId === spaceId && !mountedAssetIds.has(a.id) && !protectedIds.has(a.id.toLowerCase())
+    );
   }
 
   async getAssetById(id: string): Promise<SpaceAsset | null> {
@@ -809,13 +855,15 @@ async function createTestApp(store: InMemorySpaceStore) {
       const buf = Buffer.concat(chunks);
       const key = `${input.prefix ?? "spaces"}/${randomUUID()}-${input.filename}`;
       store.blobs.set(key, buf);
+      const dims = parseImageDimensions(buf);
       return {
         driver: "local" as const,
         bucket: "local",
         key,
         url: `/uploads/${key}`,
         sizeBytes: buf.length,
-        sha256: "deadbeef"
+        sha256: createHash("sha256").update(buf).digest("hex"),
+        ...(dims ? { width: dims.width, height: dims.height } : {})
       };
     },
     async getFileStream(key) {
@@ -1679,6 +1727,314 @@ test("PATCH /api/nodes/:id supports semantic ASCII slug renaming and rejects sib
   assert.equal(newResolve.statusCode, 200);
   const oldResolve = await app.inject({ method: "GET", url: "/api/spaces/blog/resolve?path=/a1b2c3/doc-one" });
   assert.equal(oldResolve.statusCode, 404);
+
+  await app.close();
+});
+
+test("space library /api/fs/assets deduplicates by SHA-256, extracts dimensions, and prunes only unreferenced orphans", async () => {
+  const store = new InMemorySpaceStore();
+  const app = await createTestApp(store);
+
+  await app.inject({
+    method: "POST",
+    url: "/api/spaces",
+    headers: { authorization: "Bearer owner" },
+    payload: { slug: "blog", name: "Blog", visibility: "public" }
+  });
+
+  // Build a valid 640x360 PNG header buffer
+  const pngA = Buffer.alloc(32);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(pngA, 0);
+  pngA.writeUInt32BE(16, 8);
+  pngA.write("IHDR", 12, "ascii");
+  pngA.writeUInt32BE(640, 16);
+  pngA.writeUInt32BE(360, 20);
+  pngA.write("STAR", 24, "ascii");
+
+  const makeMultipart = (filename: string, contentType: string, buf: Buffer) => {
+    const boundary = `----BlogusTest${randomUUID().replace(/-/g, "")}`;
+    const head = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: ${contentType}\r\n\r\n`
+    );
+    const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+    return {
+      headers: {
+        authorization: "Bearer owner",
+        "content-type": `multipart/form-data; boundary=${boundary}`
+      },
+      payload: Buffer.concat([head, buf, tail])
+    };
+  };
+
+  // 1. First upload to space library
+  const up1Req = makeMultipart("galaxy.png", "application/octet-stream", pngA);
+  const up1 = await app.inject({
+    method: "POST",
+    url: "/api/fs/assets?path=/blog",
+    headers: up1Req.headers,
+    payload: up1Req.payload
+  });
+  assert.equal(up1.statusCode, 201);
+  const asset1 = up1.json().asset as SpaceAsset;
+  assert.equal(up1.json().deduplicated, false);
+  assert.equal(asset1.mimeType, "image/png");
+  assert.equal(asset1.width, 640);
+  assert.equal(asset1.height, 360);
+
+  // 2. Second upload of identical bytes deduplicates in place without creating extra blobs
+  const blobCountAfterFirst = store.blobs.size;
+  const up2Req = makeMultipart("galaxy-copy.png", "image/png", pngA);
+  const up2 = await app.inject({
+    method: "POST",
+    url: "/api/fs/assets?path=/blog",
+    headers: up2Req.headers,
+    payload: up2Req.payload
+  });
+  assert.equal(up2.statusCode, 201);
+  assert.equal(up2.json().deduplicated, true);
+  assert.equal(up2.json().asset.id, asset1.id);
+  assert.equal(store.blobs.size, blobCountAfterFirst);
+
+  // 3. Upload a second unreferenced image
+  const pngOrphan = Buffer.from(pngA);
+  pngOrphan.write("ORPH", 24, "ascii");
+  const upOrphanReq = makeMultipart("unused.png", "image/png", pngOrphan);
+  const upOrphan = await app.inject({
+    method: "POST",
+    url: "/api/fs/assets?path=/blog",
+    headers: upOrphanReq.headers,
+    payload: upOrphanReq.payload
+  });
+  const orphanAsset = upOrphan.json().asset as SpaceAsset;
+
+  // 4. Write a document referencing asset1 (and NOT orphanAsset)
+  const docWrite = await app.inject({
+    method: "PUT",
+    url: "/api/fs/write",
+    headers: { authorization: "Bearer owner" },
+    payload: {
+      parentPath: "/blog",
+      title: "Galactic Coordinates",
+      content: `Look at ![galaxy](${asset1.url})`
+    }
+  });
+  assert.equal(docWrite.statusCode, 201);
+
+  // Space directory tree remains clean (only the doc node, 0 image nodes)
+  const lsRes = await app.inject({
+    method: "GET",
+    url: "/api/fs/ls?path=/blog",
+    headers: { authorization: "Bearer owner" }
+  });
+  assert.equal(lsRes.json().entries.length, 1);
+  assert.equal(lsRes.json().entries[0].kind, "doc");
+
+  // 5. Dry-run prune identifies only orphanAsset
+  const dryPrune = await app.inject({
+    method: "POST",
+    url: "/api/fs/assets/prune?path=/blog&dryRun=true",
+    headers: { authorization: "Bearer owner" }
+  });
+  assert.equal(dryPrune.statusCode, 200);
+  assert.equal(dryPrune.json().deletedCount, 1);
+  assert.equal(dryPrune.json().assets[0].id, orphanAsset.id);
+
+  // 6. Real prune removes orphanAsset and keeps referenced asset1 intact
+  const realPrune = await app.inject({
+    method: "POST",
+    url: "/api/fs/assets/prune?path=/blog&dryRun=false",
+    headers: { authorization: "Bearer owner" }
+  });
+  assert.equal(realPrune.statusCode, 200);
+  assert.equal(realPrune.json().deletedCount, 1);
+
+  const rawReferenced = await app.inject({ method: "GET", url: asset1.url });
+  assert.equal(rawReferenced.statusCode, 200);
+  const rawOrphan = await app.inject({ method: "GET", url: orphanAsset.url });
+  assert.equal(rawOrphan.statusCode, 404);
+
+  await app.close();
+});
+
+test("stable /api/nodes/:id/raw and /api/fs/raw serve updated HTML inline across overwrite=true and support ETag 304", async () => {
+  const store = new InMemorySpaceStore();
+  const app = await createTestApp(store);
+
+  await app.inject({
+    method: "POST",
+    url: "/api/spaces",
+    headers: { authorization: "Bearer owner" },
+    payload: { slug: "blog", name: "Blog", visibility: "public" }
+  });
+
+  const makeHtmlUpload = (html: string) => {
+    const boundary = `----HtmlTest${randomUUID().replace(/-/g, "")}`;
+    const body = Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="demo.html"\r\nContent-Type: application/octet-stream\r\n\r\n${html}\r\n--${boundary}--\r\n`
+    );
+    return {
+      headers: {
+        authorization: "Bearer owner",
+        "content-type": `multipart/form-data; boundary=${boundary}`
+      },
+      payload: body
+    };
+  };
+
+  const v1 = makeHtmlUpload("<!doctype html><h1>v1</h1>");
+  const put1 = await app.inject({
+    method: "POST",
+    url: `/api/fs/put?parentPath=${encodeURIComponent("/blog")}&title=Demo`,
+    headers: v1.headers,
+    payload: v1.payload
+  });
+  assert.equal(put1.statusCode, 201);
+  const nodePath = put1.json().path as string;
+  const nodeId = put1.json().node.id as string;
+  const assetId1 = put1.json().asset.id as string;
+  assert.equal(put1.json().asset.mimeType, "text/html");
+
+  // Re-uploading identical HTML with overwrite=true preserves assetId (unchanged: true)
+  const v1Same = makeHtmlUpload("<!doctype html><h1>v1</h1>");
+  const putSame = await app.inject({
+    method: "POST",
+    url: `/api/fs/put?path=${encodeURIComponent(nodePath)}&overwrite=true`,
+    headers: v1Same.headers,
+    payload: v1Same.payload
+  });
+  assert.equal(putSame.statusCode, 200);
+  assert.equal(putSame.json().unchanged, true);
+  assert.equal(putSame.json().asset.id, assetId1);
+
+  // Overwriting with v2 updates content while stable /api/nodes/:id/raw and /api/fs/raw URLs keep working
+  const v2 = makeHtmlUpload("<!doctype html><h1>v2 galaxy</h1>");
+  const put2 = await app.inject({
+    method: "POST",
+    url: `/api/fs/put?path=${encodeURIComponent(nodePath)}&overwrite=true`,
+    headers: v2.headers,
+    payload: v2.payload
+  });
+  assert.equal(put2.statusCode, 200);
+  assert.notEqual(put2.json().asset.id, assetId1);
+
+  const nodeRaw = await app.inject({ method: "GET", url: `/api/nodes/${nodeId}/raw` });
+  assert.equal(nodeRaw.statusCode, 200);
+  assert.match(String(nodeRaw.headers["content-type"]), /^text\/html;\s*charset=utf-8$/i);
+  assert.match(String(nodeRaw.headers["content-disposition"]), /^inline;/);
+  assert.equal(nodeRaw.body, "<!doctype html><h1>v2 galaxy</h1>");
+
+  const etag = nodeRaw.headers.etag as string;
+  assert.ok(etag);
+  const notMod = await app.inject({
+    method: "GET",
+    url: `/api/fs/raw?path=${encodeURIComponent(nodePath)}`,
+    headers: { "if-none-match": etag }
+  });
+  assert.equal(notMod.statusCode, 304);
+
+  await app.close();
+});
+
+test("subFolder=assets creates and reuses a normal browsable assets/ directory and serves /api/nodes/:id/raw", async () => {
+  const store = new InMemorySpaceStore();
+  const app = await createTestApp(store);
+
+  const spRes = await app.inject({
+    method: "POST",
+    url: "/api/spaces",
+    headers: { authorization: "Bearer owner" },
+    payload: { slug: "blog", name: "Blog", visibility: "public" }
+  });
+  const spaceId = spRes.json().space.id as string;
+
+  // 1. Create article folder + upload two images into subFolder=assets + write article doc
+  const dirRes = await app.inject({
+    method: "POST",
+    url: "/api/fs/mkdir",
+    headers: { authorization: "Bearer owner" },
+    payload: { path: "/blog/galaxy-post", title: "银河坐标", parents: true }
+  });
+  const dirNodeId = dirRes.json().node.id as string;
+
+  const uploadImg = async (filename: string) => {
+    const boundary = `----AssetFolderTest${randomUUID().replace(/-/g, "")}`;
+    const imgBody = Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: image/webp\r\n\r\nRIFF\x18\x00\x00\x00WEBPVP8 \x0c\x00\x00\x00\x30\x01\x00\x9d\x01\x2a\x40\x01\xf0\x00\r\n--${boundary}--\r\n`,
+        "latin1"
+      )
+    ]);
+    return app.inject({
+      method: "POST",
+      url: `/api/assets?spaceId=${spaceId}&parentId=${dirNodeId}&attachToTree=true&subFolder=assets`,
+      headers: {
+        authorization: "Bearer owner",
+        "content-type": `multipart/form-data; boundary=${boundary}`
+      },
+      payload: imgBody
+    });
+  };
+
+  const assetUp1 = await uploadImg("dust.webp");
+  assert.equal(assetUp1.statusCode, 201);
+  const uploadedAsset = assetUp1.json().asset as SpaceAsset;
+  const imgNode = assetUp1.json().node as SpaceNode;
+
+  const assetUp2 = await uploadImg("plates.webp");
+  assert.equal(assetUp2.statusCode, 201);
+
+  await app.inject({
+    method: "PUT",
+    url: "/api/fs/write",
+    headers: { authorization: "Bearer owner" },
+    payload: {
+      path: "/blog/galaxy-post/article",
+      title: "人类怎么知道自己在银河系中的坐标",
+      content: `![dust](${uploadedAsset.url})`
+    }
+  });
+
+  // 2. Both assets/ folder and article are normally visible in tree, resolve, and fs ls (no duplicate assets folders)
+  const treeRes = await app.inject({ method: "GET", url: "/api/spaces/blog/tree" });
+  const folderChildren = treeRes.json().tree[0].children as Array<{
+    name: string;
+    title: string;
+    children: Array<{ name: string }>;
+  }>;
+  assert.deepEqual(folderChildren.map((c) => c.name).sort(), ["article", "assets"]);
+  const assetsFolderInTree = folderChildren.find((c) => c.name === "assets");
+  assert.equal(assetsFolderInTree?.title, "assets");
+  assert.equal(assetsFolderInTree?.children.length, 2);
+
+  const resolveRes = await app.inject({
+    method: "GET",
+    url: "/api/spaces/blog/resolve?path=/galaxy-post"
+  });
+  assert.deepEqual(
+    resolveRes.json().children.map((c: { name: string }) => c.name).sort(),
+    ["article", "assets"]
+  );
+
+  const fsLsDir = await app.inject({
+    method: "GET",
+    url: "/api/fs/ls?path=/blog/galaxy-post",
+    headers: { authorization: "Bearer owner" }
+  });
+  assert.deepEqual(
+    fsLsDir.json().entries.map((e: { name: string }) => e.name).sort(),
+    ["article", "assets"]
+  );
+
+  const fsLsAssets = await app.inject({
+    method: "GET",
+    url: "/api/fs/ls?path=/blog/galaxy-post/assets",
+    headers: { authorization: "Bearer owner" }
+  });
+  assert.equal(fsLsAssets.json().entries.length, 2);
+
+  // 3. Direct asset node raw URL serves the image
+  const directRaw = await app.inject({ method: "GET", url: `/api/nodes/${imgNode.id}/raw` });
+  assert.equal(directRaw.statusCode, 200);
 
   await app.close();
 });

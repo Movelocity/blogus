@@ -11,7 +11,8 @@ make dev-server      # 仅启动 Fastify
 make build           # 构建所有包
 make start           # 启动生产服务（需先 build）
 make typecheck       # 类型检查
-make install-cli     # 构建并全局安装 blogus-cli（改动 CLI 源码后重新执行）
+make install-cli     # 构建并全局安装 blogus-cli，同时挂载 ~/.agents/skills/blogus 软链
+make install-skill   # 仅挂载/刷新 skills/blogus 到全局 Agent 技能目录
 make reset-password  # 交互式重置账号密码（列账号 → 选账号 → 输入新密码）
 make services-up     # 启动 PostgreSQL、MinIO
 make services-down   # 停止容器
@@ -53,8 +54,11 @@ blogus-cli search 部署 -p /blog                                      # 跨可�
 blogus-cli stat /blog/hello                                          # 查看节点元信息（所有只读命令均支持直接传网页 URL 或 /n/:id 短链）
 blogus-cli mkdir -p /eng/backend/api                                 # 创建目录节点
 blogus-cli write /eng/backend/api/auth.md -f ./auth.md -t "鉴权设计" -p
-blogus-cli cat /eng/backend/api/auth.md --frontmatter                # 读取文档 Markdown 原文
-blogus-cli put ./arch.png /eng/backend/api/arch.png -p               # 上传图片/文件并挂载到空间目录（加 --overwrite 可原地覆盖已有资产）
+blogus-cli cat /eng/backend/api/auth.md --frontmatter                # 读取文档 Markdown 原文（含 YAML Frontmatter，可直接喂回 write -f）
+blogus-cli put ./arch.png /eng/backend/api/arch.png -p -c            # 上传文件并挂载到空间目录（-c 自动转 WebP 压缩；--overwrite 原地覆盖）
+blogus-cli asset put ./a.jpg ./b.png -s /blog                        # 批量压缩上传至空间图片库（不占左侧目录树，同空间 SHA-256 去重）
+blogus-cli asset prune /blog --dry-run                               # 巡检（去掉 --dry-run 则清理）无文档引用的孤儿库图片
+blogus-cli publish ./post.md --in /blog/1qcba5                       # 一键打包发布文章 + 本地配图 + 配套独立 HTML 演示页（后续重跑自动增量覆盖）
 blogus-cli get /eng/backend/api/arch.png ./downloaded.png            # 下载文档或受控资产到本地
 blogus-cli mv /eng/backend/api/auth.md /blog/auth.md                 # 重命名、调层级或跨空间移动
 blogus-cli rm /eng/backend -r                                        # 递归删除节点及其子树
